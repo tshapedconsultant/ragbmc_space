@@ -63,8 +63,9 @@ from bmc_validator import (
     strip_validation_markers,
     ConfidenceScorer,
 )
+import audit_store
 from context_builder import build_structured_bmc_context
-from prompt_config import get_prompt_config
+from prompt_config import format_available_items, get_prompt_config
 from web_search_service import WebSearchService, COMPANY_VERIFY_MIN_SCORE
 
 # Número fijo de modelos similares a recuperar de la BD por query.
@@ -371,8 +372,9 @@ class RAGApplication:
         save_model_to_database(bmc_data)  — wrapper directo a JSONL + FAISS
     """
 
-    def __init__(self, rag_service: RAGService):
+    def __init__(self, rag_service: RAGService, data_path: str = "business-models-json.txt"):
         self.rag_service = rag_service
+        self.data_path = data_path
         self.web_search_service = None
         if self.rag_service.llm:
             try:
@@ -380,6 +382,39 @@ class RAGApplication:
                 logger.info("Web search service initialized")
             except Exception as e:
                 logger.warning(f"Web search service not available: {e}")
+
+    @staticmethod
+    def _reference_models_from_results(
+        results_with_scores: List[Tuple[Document, float]],
+    ) -> List[Dict[str, Any]]:
+        refs: List[Dict[str, Any]] = []
+        for result, score in results_with_scores:
+            refs.append(
+                {
+                    "title": (result.metadata or {}).get("title", "Unknown"),
+                    "distance": float(score),
+                }
+            )
+        return refs
+
+    def _persist_query_session(
+        self,
+        query: str,
+        answer: str,
+        session: dict,
+        results_with_scores: List[Tuple[Document, float]],
+        validation: BMCValidationReport,
+    ) -> str:
+        session_id = audit_store.save_query_session(
+            query=query,
+            answer=answer,
+            session=session,
+            reference_models=self._reference_models_from_results(results_with_scores),
+            grounding_score=validation.overall_grounding_score,
+            hallucination_count=validation.hallucination_count,
+        )
+        session["session_id"] = session_id
+        return session_id
 
     def _make_semantic_scorer(
         self,
@@ -476,6 +511,8 @@ class RAGApplication:
         context_by_block: Dict[str, List[str]],
         company_name: Optional[str] = None,
         parsed_blocks: Optional[Dict[str, List[str]]] = None,
+        require_citations: bool = False,
+        reference_model_count: Optional[int] = None,
     ) -> BMCValidationReport:
         """
         Valida el BMC del LLM contra el contexto BD usando similitud semántica
@@ -490,7 +527,11 @@ class RAGApplication:
         if self.web_search_service and company_name:
             web_verifier = self.web_search_service.verify_claim
 
-        blocks = parsed_blocks if parsed_blocks is not None else extract_bmc_blocks_from_response(response_text)
+        blocks = (
+            parsed_blocks
+            if parsed_blocks is not None
+            else extract_bmc_blocks_from_response(response_text, preserve_citations=True)
+        )
 
         # Reunir todos los items del BMC generado (sin markers) para embedding batch
         response_items = []
@@ -510,6 +551,8 @@ class RAGApplication:
             web_verifier=web_verifier,
             company_name=company_name,
             confidence_scorer=scorer,
+            require_citations=require_citations,
+            reference_model_count=reference_model_count,
         )
         logger.info(
             "BMC validation: score=%.0f%%, hallucinations=%d, web_verified=%d, items=%d, semantic=%s",
@@ -548,9 +591,56 @@ class RAGApplication:
                 blocks = extract_bmc_blocks_from_response(result.page_content or "")
             for block_name, block_items in blocks.items():
                 for it in block_items:
-                    if it and it.strip().lower() not in ("not available", "n/a", "no data"):
+                    if it and it.strip().lower() not in (
+                        "not available", "n/a", "no data", "insufficient data",
+                    ):
                         by_block.setdefault(block_name, []).append(it.strip())
         return by_block
+
+    @staticmethod
+    def _available_items_markdown(
+        items_by_block: Dict[str, List[str]],
+        structured_context: str,
+        *,
+        config_key: str,
+        is_unknown_company: bool,
+    ) -> str:
+        """Constraint lists for generation / unknown-company prediction; compact for advisory."""
+        if config_key == "generation" or (
+            config_key == "information" and is_unknown_company
+        ):
+            return format_available_items(
+                items_by_block, context_json=structured_context
+            )
+        if config_key == "advisory":
+            return format_available_items(
+                items_by_block,
+                context_json=structured_context,
+                max_per_block=8,
+                compact=True,
+            )
+        return ""
+
+    @staticmethod
+    def _render_user_prompt(
+        template: Callable[..., str],
+        structured_context: str,
+        query: str,
+        available_items_md: str = "",
+    ) -> str:
+        """Call prompt_template(context, query); inject available_items_md when supported."""
+        try:
+            return template(
+                structured_context,
+                query,
+                available_items_md=available_items_md,
+            )
+        except TypeError:
+            body = template(structured_context, query)
+            extra = (available_items_md or "").strip()
+            if extra:
+                return f"{body}\n\n{extra}"
+            return body
 
     def _build_retrieval_query(
         self,
@@ -751,6 +841,7 @@ class RAGApplication:
             if is_unknown_company:
                 # Nota explícita al LLM: la empresa no está en BD → es una predicción
                 # por similitud, no una respuesta factual sobre la empresa.
+                ctx_payload = json.loads(structured_context)
                 structured_context = json.dumps(
                     {
                         "note": (
@@ -759,26 +850,44 @@ class RAGApplication:
                             "from the similar reference models below. Clearly mark items "
                             "as inferences from similar companies."
                         ),
-                        "reference_models": json.loads(structured_context)["reference_models"],
+                        "citation_format": ctx_payload.get(
+                            "citation_format", "[Model #<model_id>]"
+                        ),
+                        "reference_models": ctx_payload["reference_models"],
                     },
                     indent=2,
                     ensure_ascii=False,
                 )
 
-            # --- 4. Generación LLM con prompt anclado a BD ---
+            # --- 4. Generación LLM con prompt anclado a BD + items disponibles ---
             prompt_config, config_key = get_prompt_config(query)
-            prompt = prompt_config.prompt_template(structured_context, query)
+            context_by_block = self._extract_context_items_by_block(results_with_scores)
+            available_items_md = self._available_items_markdown(
+                context_by_block,
+                structured_context,
+                config_key=config_key,
+                is_unknown_company=is_unknown_company,
+            )
+            prompt = self._render_user_prompt(
+                prompt_config.prompt_template,
+                structured_context,
+                query,
+                available_items_md,
+            )
             full_prompt = f"System Instruction: {prompt_config.system_instruction}\n\n{prompt}"
             response = self.rag_service.llm.invoke([HumanMessage(content=full_prompt)]).content
 
             # --- 5. Validación con scorer semántico block-aware (embeddings) ---
-            parsed_blocks = extract_bmc_blocks_from_response(response)
-            context_by_block = self._extract_context_items_by_block(results_with_scores)
+            parsed_blocks = extract_bmc_blocks_from_response(
+                response, preserve_citations=True
+            )
             validation = self._validate_bmc_response(
                 response_text=response,
                 context_by_block=context_by_block,
                 company_name=company_name if use_web_verification else None,
                 parsed_blocks=parsed_blocks,
+                require_citations=True,
+                reference_model_count=len(results_with_scores),
             )
 
             # --- 6. Construir markdown de respuesta ---
@@ -839,11 +948,15 @@ class RAGApplication:
             new_history = f"{chat_history}\n\n**You:** {query}\n\n**Assistant:** {response_preview}\n"
 
             session = {
+                "session_id": None,
                 "model": session_model,
                 "is_prediction": session_is_prediction,
                 "validation": validation_report_to_session(validation),
                 "company_name": company_name,
             }
+            self._persist_query_session(
+                query, full_response, session, results_with_scores, validation
+            )
             used_web_verification = use_web_verification and validation.web_verified_count > 0
             return full_response, new_history, used_web_verification, session
 
@@ -871,7 +984,7 @@ class RAGApplication:
         return md
 
     def save_model_to_json(
-        self, model_data: Dict[str, str], file_path: str = "business-models-json.txt"
+        self, model_data: Dict[str, str], file_path: Optional[str] = None
     ) -> bool:
         """Persiste un modelo BMC en JSONL y lo añade al vector store."""
         if not model_data:
@@ -879,6 +992,7 @@ class RAGApplication:
             return False
 
         model_instruction = model_data.get("instruction", "")
+        file_path = file_path or self.data_path
         if any(m.get("instruction") == model_instruction for m in self.rag_service.bmc_models):
             logger.info(f"Model '{model_instruction}' already exists. Skipping save.")
             return False
@@ -921,7 +1035,12 @@ class RAGApplication:
             logger.error(f"Failed to save model to JSON: {e}")
             return False
 
-    def validate_and_save_model(self, model_data: Dict[str, str]) -> Tuple[str, bool]:
+    def validate_and_save_model(
+        self,
+        model_data: Dict[str, str],
+        session_id: Optional[str] = None,
+        file_path: Optional[str] = None,
+    ) -> Tuple[str, bool]:
         """Valida duplicados y persiste un modelo BMC recibido explícitamente."""
         if not model_data:
             return "No model available to save. Please retrieve a model first.", False
@@ -931,9 +1050,22 @@ class RAGApplication:
             company_name = model_instruction.replace("Business Model Canvas of ", "").strip()
 
             if any(m.get("instruction") == model_instruction for m in self.rag_service.bmc_models):
+                if session_id:
+                    audit_store.append_session_event(
+                        session_id,
+                        "canvas.duplicate_rejected",
+                        {"instruction": model_instruction},
+                    )
                 return f"Model for '{company_name}' is already in the database.", False
 
-            success = self.save_model_to_json(model_data)
+            success = self.save_model_to_json(model_data, file_path=file_path)
+
+            if session_id:
+                audit_store.append_session_event(
+                    session_id,
+                    "canvas.saved" if success else "canvas.save_failed",
+                    {"instruction": model_instruction, "saved": success},
+                )
 
             if success:
                 return f"Successfully saved business model for '{company_name}' to the database!", True
@@ -944,7 +1076,7 @@ class RAGApplication:
             return f"Error saving model: {str(e)}", False
 
     def save_model_to_database(
-        self, bmc_data: Dict[str, str], file_path: str = "business-models-json.txt"
+        self, bmc_data: Dict[str, str], file_path: Optional[str] = None
     ) -> bool:
         """Guarda un modelo BMC en la base de datos (JSONL + FAISS)."""
         return self.save_model_to_json(bmc_data, file_path)

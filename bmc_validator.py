@@ -6,13 +6,16 @@ Problema:
     que suenan plausibles pero no existen en el contexto recuperado de la BD.
 
 Pipeline de validación (por cada item de cada bloque):
-    1. Confianza de anclaje (0.0–1.0):
+    1. Citas [Model #N] (opt-in: require_citations=True en el path RAG):
+       - Sin cita o cita fuera de rango → [NO_CITATION] / [INVALID_CITATION]
+       - No se combina con [NO SOURCE] para el mismo item (un solo recuento)
+    2. Confianza de anclaje (0.0–1.0):
        - Preferido: ConfidenceScorer semántico (embeddings, ver rag_service)
        - Fallback: keyword overlap si embeddings no están disponibles
-    2. Detección de GENERIC_FILLER ("innovative solutions", etc.)
-    3. Detección de números fabricados ($500M, 50+ countries, etc.)
-    4. Clasificación: grounded | hallucinated | inferred
-    5. Re-verificación web opcional (verify_claim) para items [NO SOURCE]
+    3. Detección de GENERIC_FILLER ("innovative solutions", etc.)
+    4. Detección de números fabricados ($500M, 50+ countries, etc.)
+    5. Clasificación: grounded | hallucinated | inferred
+    6. Re-verificación web opcional (verify_claim) para items [NO SOURCE]
 
 Umbrales (GROUNDED / INFERRED / WEB_VERIFY):
     confidence >= 0.55  → grounded ✅
@@ -36,7 +39,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-from bmc_parser import clean_bmc_item_display
+from bmc_parser import clean_bmc_item_display, extract_model_citation_id
 
 logger = logging.getLogger(__name__)
 
@@ -111,12 +114,29 @@ GENERIC_FILLER = {
     "synergies",
 }
 
+
+def is_generic_filler(item: str) -> bool:
+    """True if the item is exactly a GENERIC_FILLER phrase or contains one.
+
+    Exact match keeps current tests stable; substring matching catches padded
+    filler such as "Deliver innovative solutions for SMBs". Still tagged
+    [GENERIC] — no separate [BANNED_PHRASE] marker.
+    """
+    text = (item or "").strip().lower()
+    if not text:
+        return False
+    if text in GENERIC_FILLER:
+        return True
+    return any(phrase in text for phrase in GENERIC_FILLER)
+
+
 FABRICATED_NUMBER_RE = re.compile(
     r"\$\d+[BMK]|\d+%\s+market share|\d+\s+million\s+users|\d+\+?\s+countries",
     re.IGNORECASE,
 )
 
-HALLUCINATION_TAG_RE = re.compile(r"^\[([A-Z ]+)\]\s*")
+HALLUCINATION_TAG_RE = re.compile(r"^\[([A-Z_ ]+)\]\s*")
+CITATION_PATTERN = re.compile(r"\[Model #(\d+)\]", re.IGNORECASE)
 
 VALIDATION_MARKERS = (
     "✅ ",
@@ -127,6 +147,8 @@ VALIDATION_MARKERS = (
     "[GENERIC] ",
     "[UNVERIFIED NUMBER] ",
     "[NO SOURCE] ",
+    "[NO_CITATION] ",
+    "[INVALID_CITATION] ",
     "[INFERRED] ",
     "[WEB VERIFIED] ",
     "NOT VERIFIED - ",
@@ -142,6 +164,8 @@ def validate_bmc_output(
     web_verifier: Optional[WebVerifier] = None,
     company_name: Optional[str] = None,
     confidence_scorer: Optional[ConfidenceScorer] = None,
+    require_citations: bool = False,
+    reference_model_count: Optional[int] = None,
 ) -> BMCValidationReport:
     """
     Valida cada item del BMC contra el contexto recuperado.
@@ -156,12 +180,17 @@ def validate_bmc_output(
         confidence_scorer: Callable(item) → float [0.0-1.0]. Si se provee,
             REEMPLAZA el keyword overlap por una señal semántica (recomendado
             con embeddings — evita falsos negativos por paráfrasis).
+        require_citations: Si True, cada item debe citar [Model #X] (path RAG).
+            Default False para no romper tests unitarios con items planos.
+        reference_model_count: Número de modelos en el contexto (ids 1..N).
+            Citas fuera de rango → [INVALID_CITATION].
 
     Checks por item:
-        1. Trazabilidad al contexto (semántica si hay scorer, keyword si no).
-        2. Filler genérico ("innovative solutions", etc.).
-        3. Números fabricados ($500M, 50+ countries, etc.).
-        4. Opcional: re-verificación web de items [NO SOURCE].
+        1. Citas [Model #N] (si require_citations) — sin doble recuento.
+        2. Trazabilidad al contexto (semántica si hay scorer, keyword si no).
+        3. Filler genérico ("innovative solutions", etc.).
+        4. Números fabricados ($500M, 50+ countries, etc.).
+        5. Opcional: re-verificación web de items [NO SOURCE].
     """
     report = BMCValidationReport()
     context_lower = (retrieved_context or "").lower()
@@ -188,13 +217,25 @@ def validate_bmc_output(
         hallucinated: List[str] = []
 
         for item in items:
+            citation_id = extract_model_citation_id(item)
             item_clean = strip_validation_markers(item.strip())
             if not item_clean or item_clean.lower() in ("not available", "n/a", "no data", "insufficient data"):
                 continue
 
             report.total_items += 1
+
+            # Citation-forcing is an extra layer, not a replacement for
+            # keyword/semantic grounding. A missing/invalid citation is one
+            # hallucination; do not also tag the same item [NO SOURCE].
+            if require_citations:
+                citation_tag = _citation_hallucination_tag(citation_id, reference_model_count)
+                if citation_tag:
+                    hallucinated.append(f"{citation_tag} {item_clean}")
+                    report.hallucination_count += 1
+                    continue
+
             confidence = score(item_clean, block_name)
-            is_filler = item_clean.lower() in GENERIC_FILLER
+            is_filler = is_generic_filler(item_clean)
             has_fabricated_numbers = bool(FABRICATED_NUMBER_RE.search(item_clean))
 
             # Orden de clasificación: filler/números primero (señales fuertes
@@ -309,6 +350,18 @@ def _scorer_accepts_block(scorer: ConfidenceScorer) -> bool:
         elif param.kind == param.VAR_POSITIONAL:
             return True
     return positional >= 2
+
+
+def _citation_hallucination_tag(
+    citation_id: Optional[int],
+    reference_model_count: Optional[int],
+) -> Optional[str]:
+    """Return a hallucination tag if the citation is missing or out of range."""
+    if citation_id is None:
+        return "[NO_CITATION]"
+    if reference_model_count is not None and not (1 <= citation_id <= reference_model_count):
+        return "[INVALID_CITATION]"
+    return None
 
 
 def _split_hallucination_tag(tagged: str) -> Tuple[str, str]:
@@ -494,4 +547,10 @@ def validation_report_from_session(data: Optional[dict]) -> Optional[BMCValidati
 
 def empty_session_state() -> dict:
     """Default per-browser session state for Gradio."""
-    return {"model": None, "is_prediction": False, "validation": None, "company_name": None}
+    return {
+        "session_id": None,
+        "model": None,
+        "is_prediction": False,
+        "validation": None,
+        "company_name": None,
+    }

@@ -255,6 +255,19 @@ def test_non_filler_specific_item_is_not_flagged_as_generic():
     assert all("[GENERIC]" not in h for h in block.hallucinated_items)
 
 
+def test_filler_phrase_inside_item_increments_hallucination_count():
+    """Substring match on GENERIC_FILLER still tags [GENERIC] (no new marker)."""
+    report = validate_bmc_output(
+        {"value_propositions": ["Deliver innovative solutions for SMBs"]},
+        retrieved_context=CONTEXT,
+        confidence_scorer=lambda item: 0.99,
+    )
+    block = report.blocks["value_propositions"]
+    assert report.hallucination_count == 1
+    assert len(block.hallucinated_items) == 1
+    assert block.hallucinated_items[0].startswith("[GENERIC]")
+
+
 # ---------------------------------------------------------------------------
 # Fabricated number detection
 # ---------------------------------------------------------------------------
@@ -354,6 +367,10 @@ def test_grounding_confidence_is_case_insensitive():
         ("[DB] From database", "From database"),
         ("[WEB] From web", "From web"),
         ("NOT VERIFIED - shaky claim", "shaky claim"),
+        ("[NO_CITATION] Missing cite", "Missing cite"),
+        ("[INVALID_CITATION] Bad id", "Bad id"),
+        ("Online payments [Model #1]", "Online payments"),
+        ("[INFERRED] Night-time demand [Model #2]", "Night-time demand"),
         ("Plain item with no markers", "Plain item with no markers"),
         ("", ""),
         ("   ", ""),
@@ -430,6 +447,7 @@ def test_session_deserialization_handles_none_and_empty():
 def test_empty_session_state_shape():
     state = empty_session_state()
     assert state == {
+        "session_id": None,
         "model": None,
         "is_prediction": False,
         "validation": None,
