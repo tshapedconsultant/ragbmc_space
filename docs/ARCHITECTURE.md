@@ -9,11 +9,108 @@ Documento técnico complementario al [README](../README.md). Describe cada módu
 ```python
 RAGService()          # Singleton: LLM + FAISS + modelos BMC
 RAGApplication(svc)   # Orquestador de consultas
-create_interface(app) # UI Gradio
-interface.launch()    # Servidor HTTP
+create_app(rag_app)   # FastAPI + Gradio en "/"
+uvicorn.run(app)      # Host/puerto vía GRADIO_SERVER_NAME + PORT
 ```
 
-No contiene lógica de negocio. Solo cableado y configuración de puerto/host vía env vars.
+No contiene lógica de negocio. Solo cableado.
+
+`build_app(mount_ui=True)` es el factory que usan `main()` y los tests (`mount_ui=False` evita levantar Gradio).
+
+Env vars de arranque: `PORT`, `GRADIO_SERVER_NAME`, `API_ACCESS_TOKEN`, `API_RATE_LIMIT_PER_MINUTE`, `TRUSTED_PROXIES`, `DATA_STORE`, `AUDIT_ANCHOR_SINKS`.
+
+---
+
+## `api.py` — Superficie REST
+
+FastAPI (`create_app`) registra las rutas **antes** de montar Gradio en `/`, así no las tapa la UI.
+
+| Método | Ruta | Auth | Rate-limit bucket |
+|--------|------|------|-------------------|
+| `POST` | `/search_and_answer` | `require_api_token` | `search` |
+| `POST` | `/save-canvas/{session_id}` | sí | `save` |
+| `GET` | `/export-evidence/{session_id}` | sí | `export` |
+| `GET` | `/audit/{session_id}` | sí | `audit` |
+| `GET` | `/health` | no | — |
+
+`/search_and_answer` llama a `RAGApplication.search_and_answer`, lee el `session_id` que dejó `audit_store.save_query_session` y devuelve grounding, alucinaciones, `is_reliable` (score ≥ 0.6 y 0 alucinaciones), `reference_models` y el canvas.
+
+`/save-canvas` toma el modelo persistido en SQLite (o `instruction`/`output` del body) y llama a `validate_and_save_model`. 404 si no hay sesión.
+
+`/export-evidence` construye el pack con `pack_from_session` y appende `evidence.exported`.
+
+`/audit` delega en `audit_store.verify_audit_chain`.
+
+`/health` → `{status: ok|degraded, models, store}` (`store` es `sqlite` o `memory`).
+
+---
+
+## `audit_store.py` — Sesiones + hash-chain
+
+SQLite (WAL) o `:memory:`. Tablas:
+
+| Tabla | Rol |
+|-------|-----|
+| `sessions` | `session_id`, query, answer, payload JSON (sesión Gradio + métricas) |
+| `audit_events` | Evento encadenado: `previous_hash` + `event_hash` |
+| `audit_heads` | Checkpoint: `event_count` + `head_hash` |
+| `audit_anchors` | Copia del root hacia un sink externo (`pending` / `anchored` / `failed`) |
+
+Hash de cada evento (SHA-256 sobre JSON canónico):
+
+`session_id`, `event_type`, `timestamp`, `payload`, `previous_hash`.
+
+Tipos que escribe el código hoy:
+
+- `query.answered` — al terminar `search_and_answer`
+- `canvas.saved` / `canvas.save_failed` / `canvas.duplicate_rejected`
+- `evidence.exported`
+
+`verify_audit_chain(session_id)` recalcula cada eslabón, comprueba el checkpoint y resume las anclas (`configured_sinks`, `last_successful`, `head_matches_last_anchor`, `missing_external_anchor`).
+
+La cadena local es **tamper-evident**, no tamper-proof: `tamper_event_payload` (solo tests) reescribe un payload y `valid` pasa a `false`. WORM real solo si un sink externo (Rekor / S3 Object Lock) está configurado y ancla el head.
+
+---
+
+## `audit_anchor.py` — Sinks externos
+
+Tras cada append, `audit_store` inserta filas `pending` para los sinks de `AUDIT_ANCHOR_SINKS` y llama a `dispatch_pending_anchors`. Un fallo del sink **no** aborta la query.
+
+| Sink | Comportamiento |
+|------|----------------|
+| `jira` | Default. Dry-run (`JIRA_AUDIT_DRY_RUN=true` o sin URL/issue). Live: comentario en `JIRA_AUDIT_ISSUE_KEY` |
+| `rekor` | Sigstore, solo si `AUDIT_REKOR_ENABLED=true`. Entry `hashedrekord` |
+| `s3` | PUT JSON `{session}/{seq}-{root_hash}.json`. Object Lock opcional |
+
+Jira dry-run y la tabla `audit_anchors` **no** son WORM.
+
+---
+
+## `evidence_pack.py` — Export firmable
+
+`build_evidence_pack` / `pack_from_session` producen:
+
+```
+session_id, query, grounding_score, hallucination_count,
+reference_models, timestamp, sha256
+```
+
+`sha256` = digest del body **sin** el campo `sha256` (JSON `sort_keys`, separators compactos). `verify_evidence_pack` detecta ediciones del score o las fuentes.
+
+---
+
+## `security.py` — Auth + rate limit
+
+- `require_api_token`: no-op si `API_ACCESS_TOKEN` está vacía; si no, compara con `X-API-Key` / `X-API-Token` / `Authorization: Bearer` (`secrets.compare_digest`).
+- `enforce_rate_limit(request, bucket)`: ventana 60 s, tope `API_RATE_LIMIT_PER_MINUTE`. Clave `bucket:IP` y, si hay token, `:key:<sha256[:16]>`.
+- `client_ip`: usa `X-Forwarded-For` **solo** si el peer está en `TRUSTED_PROXIES`.
+- Gradio no pasa por `require_api_token`; `gradio_ui` llama `enforce_rate_limit_key("search:<host>")`.
+
+---
+
+## `settings.py` — Config por env
+
+Lectura única de variables (sin secrets en código). Defaults: `DATA_STORE=data/ragbmc.sqlite`, rate limit `60`, sinks `jira`, Jira dry-run `true`, Rekor `false`.
 
 ---
 
@@ -23,15 +120,17 @@ No contiene lógica de negocio. Solo cableado y configuración de puerto/host v�
 
 **Problema resuelto:** antes, `_last_retrieved_model` vivía en la instancia global `RAGApplication`. Con dos usuarios concurrentes, el canvas del Usuario A se sobrescribía.
 
-**Solución:** cada navegador tiene su propio `session_state`:
+**Solución:** cada navegador tiene su propio `session_state`. Tras una query, `RAGApplication` también persiste ese dict (más query/answer/métricas) en SQLite bajo `session_id`.
 
 ```python
 session_state = gr.State(empty_session_state())
 # Estructura:
 {
+    "session_id": str | None,   # UUID de audit_store
     "model": {"instruction": str, "output": str} | None,
     "is_prediction": bool,
-    "validation": dict | None   # serializado desde BMCValidationReport
+    "validation": dict | None,  # serializado desde BMCValidationReport
+    "company_name": str | None,
 }
 ```
 
@@ -40,8 +139,8 @@ session_state = gr.State(empty_session_state())
 | Función | Rol |
 |---------|-----|
 | `_canvas_values_from_session()` | Convierte session → 9 strings para textboxes |
-| `rag_search_wrapper()` | Llama `search_and_answer(top_k, use_web_verification)`, devuelve canvas + session |
-| `save_approved_bmc()` | Parsea textboxes, limpia marcadores ✅⚠️, guarda vía `validate_and_save_model()` |
+| `rag_search_wrapper()` | Rate limit + `search_and_answer(top_k, use_web_verification)` |
+| `save_approved_bmc()` | Parsea textboxes, limpia marcadores ✅⚠️, `validate_and_save_model(session_id=…)` |
 | `clear_chat()` | Resetea chat + canvas + session |
 
 ---
@@ -64,7 +163,7 @@ session_state = gr.State(empty_session_state())
 - `prepare_documents()` devuelve dicts; aquí se convierten a `langchain Document`.
 
 #### `RAGApplication`
-Orquestador principal. **Stateless** — no guarda modelo ni historial por usuario.
+Orquestador. **No guarda estado de usuario en memoria de proceso** (el canvas vive en `gr.State` o en el JSON de REST). **Sí persiste** cada query en SQLite vía `_persist_query_session` → `audit_store.save_query_session`.
 
 Método central:
 
@@ -73,6 +172,8 @@ search_and_answer(query, top_k=5, chat_history="", use_web_verification=True)
   → Tuple[str, str, bool, dict]
      (respuesta, historial, used_web_verification, session_state)
 ```
+
+`session_state["session_id"]` queda relleno antes de devolver.
 
 **Filosofía DB-first:** la generación usa exclusivamente modelos de `business-models-json.txt`.
 Web search (`verify_claim`) solo actúa como red de seguridad en la validación.
@@ -86,9 +187,10 @@ Web search (`verify_claim`) solo actúa como red de seguridad en la validación.
 5. `get_prompt_config()` — selecciona template por intención.
 6. LLM invoke.
 7. `_make_semantic_scorer()` — embeddings batch → cosine similarity por item.
-8. `_validate_bmc_response()` — validación + re-verificación web opcional.
+8. `_validate_bmc_response()` — validación + citas `[Model #N]` + re-verificación web opcional.
 9. Construye respuesta markdown con fuentes y banner.
-10. Devuelve session state (no muta estado global).
+10. `_persist_query_session()` — SQLite + hash-chain + anclas.
+11. Devuelve session state (no muta estado global de proceso).
 
 **Helpers de validación:**
 
@@ -104,7 +206,7 @@ Web search (`verify_claim`) solo actúa como red de seguridad en la validación.
 |--------|-----|
 | `save_model_to_database(bmc_data)` | Guarda modelo explícito desde session de Gradio |
 | `save_model_to_json(model_data)` | Persistencia JSONL + FAISS (sin estado global) |
-| `validate_and_save_model(model_data)` | Valida duplicados + guarda con mensaje de feedback |
+| `validate_and_save_model(model_data, session_id=…)` | Duplicados + JSONL; eventos `canvas.*` si hay `session_id` |
 
 ---
 
@@ -144,30 +246,40 @@ BMC_MAX_ITEMS = 5   # Máximo por bloque
 
 ### Pipeline de validación
 
+Constantes reales: `GROUNDED_THRESHOLD = 0.48`, `INFERRED_THRESHOLD = 0.32`, `WEB_VERIFY_MIN_SCORE = 0.4`.
+
 ```
 Item del BMC
     │
-    ├─ confidence_scorer(item) ≥ 0.55? ──► grounded ✅
-    ├─ en GENERIC_FILLER? ─────────────────► hallucinated [GENERIC]
-    ├─ match FABRICATED_NUMBER_RE? ────────► hallucinated [UNVERIFIED NUMBER]
-    ├─ confidence < 0.35? ─────────────────► hallucinated [NO SOURCE]
+    ├─ require_citations y sin [Model #X] ─► hallucinated [NO_CITATION]
+    ├─ require_citations y X fuera de 1..k ► hallucinated [INVALID_CITATION]
+    ├─ GENERIC_FILLER? ───────────────────► hallucinated [GENERIC]
+    ├─ match FABRICATED_NUMBER_RE? ───────► hallucinated [UNVERIFIED NUMBER]
+    ├─ confidence ≥ 0.48? ────────────────► grounded ✅
+    ├─ confidence < 0.32? ────────────────► hallucinated [NO SOURCE]
     │                                         │
     │                                         └─► verify_claim() vía web
     │                                               │
     │                                               ├─ score ≥ 0.4 → 🌐 web verified
     │                                               └─ falla → ⚠️
-    └─ 0.35 ≤ confidence < 0.55 ───────────► inferred 🔶
+    └─ 0.32 ≤ confidence < 0.48 ──────────► inferred 🔶
 ```
+
+El path RAG pasa `require_citations=True` y `reference_model_count` (top-k real).
+Los tests unitarios de grounding usan el default `False`.
+`[INFERRED]` también exige cita. Falta de cita no se cuenta además como `[NO SOURCE]`.
 
 **ConfidenceScorer:** inyectado desde `rag_service._make_semantic_scorer()`.
 Si embeddings fallan, fallback a keyword overlap en `validate_bmc_output()`.
 
-### Serialización para Gradio
+Un canvas es `is_reliable` cuando grounding ≥ 60 % **y** 0 alucinaciones.
+
+### Serialización para Gradio / REST
 
 ```python
 validation_report_to_session(report)  # BMCValidationReport → dict JSON-safe
 validation_report_from_session(dict)  # dict → BMCValidationReport
-empty_session_state()               # estado inicial por navegador
+empty_session_state()               # session_id, model, is_prediction, validation, company_name
 ```
 
 ---
@@ -178,6 +290,7 @@ Transforma resultados FAISS en JSON que el LLM puede comparar bloque a bloque:
 
 ```json
 {
+  "citation_format": "[Model #<model_id>] — append after every BMC item",
   "reference_models": [
     {
       "model_id": 1,
@@ -209,9 +322,11 @@ Usa `metadata.full_data` si existe; si no, parsea `page_content`.
 
 ### Constantes compartidas
 
-- `GROUNDING_INSTRUCTION` — reglas anti-invención
+- `GROUNDING_INSTRUCTION` — reglas anti-invención + citas `[Model #X]` + `GENERIC_FILLER` NEVER-use
 - `BMC_BLOCK_INSTRUCTION` — 9 bloques, 2–5 items, calidad > cantidad
 - `GENERATION_BLOCK_GUIDANCE` — instrucciones explícitas por bloque
+- `format_available_items()` — constraint-based generation: recombinar items del contexto
+- `prompt_template(context, query, *, available_items_md="")` — la firma de 2 args sigue funcionando
 
 ---
 
@@ -267,6 +382,10 @@ Prioridad:
 | Endurecer validación | `bmc_validator.py` → `GENERIC_FILLER`, thresholds |
 | Nuevo formato BMC | `bmc_parser.py` |
 | Cambiar UI | `gradio_ui.py` |
+| Nueva ruta REST | `api.py` + tests en `tests/test_e2e.py` |
+| Nuevo evento de auditoría | `audit_store.append_session_event` |
+| Nuevo sink de ancla | `audit_anchor.py` + `settings.audit_anchor_sinks` |
+| Auth / rate limit | `security.py` + `settings.py` |
 | Nuevo provider LLM | `api_config.py` + `LLMService` |
 
 ---
@@ -274,9 +393,11 @@ Prioridad:
 ## Dependencias principales
 
 ```
+fastapi / uvicorn     → HTTP (REST + mount Gradio)
+httpx                 → Jira / Rekor / S3
 langchain-openai      → ChatOpenAI, OpenAIEmbeddings
 langchain-community   → FAISS vector store
-gradio                → UI web
+gradio                → UI web en "/"
 faiss-cpu             → Similarity search
 duckduckgo-search     → Web search
 pytest                → Tests

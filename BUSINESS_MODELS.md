@@ -76,7 +76,9 @@ The database is stored in JSONL format (`business-models-json.txt`), where each 
 
 ## 🔍 Usage in RAG System
 
-When a user asks a question:
+The same JSONL is the retrieval source for the Gradio UI **and** `POST /search_and_answer`. After each query the app also writes a SQLite session (`DATA_STORE`) used by `/export-evidence` and `/audit` — that store is not a second BMC database.
+
+When a user asks a question (UI or REST):
 
 1. **Query is embedded** using OpenAI embeddings
 2. **Vector search** finds similar business models using FAISS
