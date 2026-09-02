@@ -79,6 +79,12 @@ analytics.json
 # FAISS index (regenerable desde business-models-json.txt al arrancar)
 faiss_index/
 
+# SQLite audit / session store
+data/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+
 # Python version managers
 .python-version
 
