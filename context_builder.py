@@ -15,7 +15,8 @@ Entrada:
     Lista de tuplas (Document|result, similarity_score) de FAISS.
 
 Salida:
-    String JSON con estructura {"reference_models": [{title, blocks, ...}]}
+    String JSON con estructura
+    {"citation_format": "[Model #<model_id>]", "reference_models": [{model_id, title, blocks, ...}]}
 """
 
 import json
@@ -73,4 +74,11 @@ def build_structured_bmc_context(
             "blocks": _blocks_to_display_names(blocks),
         })
 
-    return json.dumps({"reference_models": models}, indent=2, ensure_ascii=False)
+    return json.dumps(
+        {
+            "citation_format": "[Model #<model_id>] — append after every BMC item",
+            "reference_models": models,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )

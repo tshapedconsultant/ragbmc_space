@@ -43,6 +43,16 @@ class TestBMCDisplayCleaning(unittest.TestCase):
             "Solution architecture",
         )
 
+    def test_removes_model_citation_suffix(self):
+        self.assertEqual(
+            clean_bmc_item_display("Online payment processing [Model #1]"),
+            "Online payment processing",
+        )
+        self.assertEqual(
+            clean_bmc_item_display("[INFERRED] Night-time demand [Model #2]"),
+            "Night-time demand",
+        )
+
 
 class TestBMCParsing(unittest.TestCase):
     """Test BMC output parsing with various edge cases."""

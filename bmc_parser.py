@@ -72,13 +72,40 @@ _EXPLANATION_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Citation-forcing: LLM must append [Model #<id>] matching context_builder model_id.
+MODEL_CITATION_RE = re.compile(r"\[Model #(\d+)\]", re.IGNORECASE)
+
+
+def extract_model_citation_id(text: str) -> Optional[int]:
+    """Return the first [Model #N] id in text, or None if absent."""
+    if not text:
+        return None
+    match = MODEL_CITATION_RE.search(text)
+    return int(match.group(1)) if match else None
+
+
+def strip_model_citations(text: str) -> str:
+    """Remove [Model #N] suffixes/infixes and collapse leftover whitespace."""
+    if not text:
+        return text or ""
+    cleaned = MODEL_CITATION_RE.sub(" ", text)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def _reattach_model_citation(raw: str, cleaned: str) -> str:
+    """Restore a citation stripped by display cleaning (validation of raw LLM output)."""
+    match = MODEL_CITATION_RE.search(raw or "")
+    if match and not MODEL_CITATION_RE.search(cleaned or ""):
+        return f"{cleaned} {match.group(0)}"
+    return cleaned
+
 
 def clean_bmc_item_display(text: str) -> str:
     """
     Reduce an LLM BMC line to a short plain label for the canvas.
 
     Strips markdown bold (**), [DB]/[WEB] tags, NOT VERIFIED prefixes,
-    and trailing ' — adapted from...' explanations.
+    [Model #N] citations, and trailing ' — adapted from...' explanations.
     """
     if not text or not isinstance(text, str):
         return text or ""
@@ -101,21 +128,26 @@ def clean_bmc_item_display(text: str) -> str:
     if re.search(r"\s[—–]\s", cleaned):
         cleaned = re.split(r"\s[—–]\s", cleaned, maxsplit=1)[0]
 
-    return cleaned.strip()
+    return strip_model_citations(cleaned)
 
 
 def normalize_block_items(
     items: List[str],
     min_items: int = BMC_MIN_ITEMS,
     max_items: int = BMC_MAX_ITEMS,
+    preserve_citations: bool = False,
 ) -> List[str]:
     """Normalize a block to 2-5 meaningful items; pad with placeholders only if needed."""
-    cleaned = [
-        clean_bmc_item_display(i.strip())
-        for i in items
-        if i.strip() and i.strip().lower() not in _PLACEHOLDER_VALUES
-    ]
-    cleaned = [i for i in cleaned if i]
+    cleaned: List[str] = []
+    for raw in items:
+        stripped = raw.strip()
+        if not stripped or stripped.lower() in _PLACEHOLDER_VALUES:
+            continue
+        display = clean_bmc_item_display(stripped)
+        if preserve_citations:
+            display = _reattach_model_citation(stripped, display)
+        if display:
+            cleaned.append(display)
     if not cleaned:
         return ["Not available"] * min_items
     if len(cleaned) < min_items:
@@ -123,9 +155,12 @@ def normalize_block_items(
     return cleaned[:max_items]
 
 
-def parse_bmc_output(output_str: str) -> Dict[str, List[str]]:
+def parse_bmc_output(output_str: str, preserve_citations: bool = False) -> Dict[str, List[str]]:
     """
     Parses a semi-colon delimited string into BMC components with robust error handling.
+
+    preserve_citations: keep [Model #N] suffixes for citation-forcing validation.
+        Default False so saved JSONL / canvas labels stay citation-free.
     """
     if not output_str or not isinstance(output_str, str):
         raise ValueError(f"Invalid input: expected non-empty string, got {type(output_str)}")
@@ -161,7 +196,9 @@ def parse_bmc_output(output_str: str) -> Dict[str, List[str]]:
     parsed_blocks = {}
     for key, internal_key in CANONICAL_KEYS.items():
         items = blocks.get(key, ["No data"])
-        parsed_blocks[internal_key] = normalize_block_items(items)
+        parsed_blocks[internal_key] = normalize_block_items(
+            items, preserve_citations=preserve_citations
+        )
 
     missing_keys = [k for k in CANONICAL_KEYS.keys() if k not in blocks]
     if missing_keys:
@@ -171,7 +208,9 @@ def parse_bmc_output(output_str: str) -> Dict[str, List[str]]:
             parsed_blocks[internal_key] = ["Not available"] * BMC_MIN_ITEMS
 
     for internal_key in parsed_blocks:
-        parsed_blocks[internal_key] = normalize_block_items(parsed_blocks[internal_key])
+        parsed_blocks[internal_key] = normalize_block_items(
+            parsed_blocks[internal_key], preserve_citations=preserve_citations
+        )
 
     return parsed_blocks
 
@@ -266,7 +305,7 @@ def _match_bmc_section_header(line: str) -> Optional[str]:
     return None
 
 
-def _parse_bmc_item_line(line: str) -> Optional[str]:
+def _parse_bmc_item_line(line: str, preserve_citations: bool = False) -> Optional[str]:
     """Extract a single BMC item from a line, or None if not an item."""
     stripped = line.strip()
     if not stripped or _BLOCK_HEADER_PATTERN.match(stripped):
@@ -289,12 +328,14 @@ def _parse_bmc_item_line(line: str) -> Optional[str]:
         return None
 
     item = clean_bmc_item_display(raw)
+    if preserve_citations:
+        item = _reattach_model_citation(raw, item)
     if not item or item.lower() in _PLACEHOLDER_VALUES:
         return None
     return item
 
 
-def _parse_markdown_bmc(text: str) -> Dict[str, List[str]]:
+def _parse_markdown_bmc(text: str, preserve_citations: bool = False) -> Dict[str, List[str]]:
     """Extract BMC blocks from markdown-formatted LLM responses."""
     blocks: Dict[str, List[str]] = {internal_key: [] for internal_key in CANONICAL_KEYS.values()}
     current_key: Optional[str] = None
@@ -308,17 +349,21 @@ def _parse_markdown_bmc(text: str) -> Dict[str, List[str]]:
         if not current_key:
             continue
 
-        item = _parse_bmc_item_line(line)
+        item = _parse_bmc_item_line(line, preserve_citations=preserve_citations)
         if item and len(blocks[current_key]) < BMC_MAX_ITEMS:
             blocks[current_key].append(item)
 
     for key in blocks:
-        blocks[key] = normalize_block_items(blocks[key])
+        blocks[key] = normalize_block_items(
+            blocks[key], preserve_citations=preserve_citations
+        )
 
     return blocks
 
 
-def extract_bmc_blocks_from_response(text: str) -> Dict[str, List[str]]:
+def extract_bmc_blocks_from_response(
+    text: str, preserve_citations: bool = False
+) -> Dict[str, List[str]]:
     """Extract BMC blocks from either semicolon-delimited or markdown LLM output."""
     if not text or not isinstance(text, str):
         return {internal_key: ["Not available"] * BMC_MIN_ITEMS for internal_key in CANONICAL_KEYS.values()}
@@ -326,11 +371,11 @@ def extract_bmc_blocks_from_response(text: str) -> Dict[str, List[str]]:
     stripped = text.strip()
     if ";" in stripped and re.search(r"Value Propositions\s*:", stripped, re.IGNORECASE):
         try:
-            return parse_bmc_output(stripped)
+            return parse_bmc_output(stripped, preserve_citations=preserve_citations)
         except ValueError:
             pass
 
-    markdown_blocks = _parse_markdown_bmc(stripped)
+    markdown_blocks = _parse_markdown_bmc(stripped, preserve_citations=preserve_citations)
     has_content = any(
         item.lower() not in _PLACEHOLDER_VALUES
         for items in markdown_blocks.values()
@@ -340,7 +385,7 @@ def extract_bmc_blocks_from_response(text: str) -> Dict[str, List[str]]:
         return markdown_blocks
 
     try:
-        return parse_bmc_output(stripped)
+        return parse_bmc_output(stripped, preserve_citations=preserve_citations)
     except ValueError:
         return {internal_key: ["Not available"] * BMC_MIN_ITEMS for internal_key in CANONICAL_KEYS.values()}
 
