@@ -248,7 +248,28 @@ def create_interface(rag_app: RAGApplication):
             history: str,
             use_web_verification: bool,
             session: Dict[str, Any],
+            request: gr.Request = None,
         ) -> Tuple[Any, ...]:
+            try:
+                from fastapi import HTTPException
+                from security import enforce_rate_limit_key
+
+                host = "gradio"
+                if request is not None:
+                    client = getattr(request, "client", None)
+                    host = getattr(client, "host", None) or host
+                enforce_rate_limit_key(f"search:{host}")
+            except HTTPException:
+                header = _format_canvas_header(_company_label_from_session(session))
+                canvas = _canvas_values_from_session(session or {})
+                return (
+                    "Rate limit exceeded. Try again in a minute.",
+                    history,
+                    header,
+                    *canvas,
+                    session,
+                )
+
             response, new_history, _, session = rag_app.search_and_answer(
                 query,
                 top_k=int(top_k),
@@ -307,7 +328,9 @@ def create_interface(rag_app: RAGApplication):
                 # validate_and_save_model bloquea duplicados por instruction y
                 # devuelve un mensaje específico (con nombre de empresa) en vez
                 # de un bool opaco — mejor UX que save_model_to_database.
-                message, success = rag_app.validate_and_save_model(bmc_data)
+                message, success = rag_app.validate_and_save_model(
+                    bmc_data, session_id=session.get("session_id")
+                )
 
                 if success:
                     return message, empty_session_state()
