@@ -1,0 +1,12 @@
+---
+description: Guardrails del generador RAG de Business Model Canvas. Lee AGENTS.md antes de editar.
+alwaysApply: true
+---
+
+# Guardrails del proyecto
+
+Lee `AGENTS.md` antes de modificar el repositorio. Ahí están la arquitectura, los comandos y los límites.
+
+La generación es DB-first. El validador rechaza bloques sin anclaje. La búsqueda web no es la fuente del canvas y el LLM no autoriza ese anclaje.
+
+Antes de aceptar un cambio: inspecciona el código y los tests, no inventes APIs, no subas secretos, añade un test de regresión al corregir un defecto y ejecuta `python -m pytest tests/ -v` sin llamar a proveedores reales. No describas el sistema como libre de alucinaciones.

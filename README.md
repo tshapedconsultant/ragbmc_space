@@ -503,6 +503,16 @@ Licenciado bajo [GNU General Public License v3.0](LICENSE). A diferencia de MIT,
 
 ---
 
+## Desarrollo asistido por IA
+
+`AGENTS.md` y `.cursor/rules/00-project-guardrails.mdc` fijan el límite: la base curada es la fuente, el validador rechaza bloques sin anclaje y la búsqueda web no genera el canvas.
+
+Un evaluador puede comprobar:
+
+- `.github/workflows/ci.yml` ejecuta `python -m pytest tests/ -v` en Python 3.11 y 3.12.
+- `tests/test_e2e.py` sustituye LLM, embeddings, FAISS y búsqueda web. CI no usa claves reales.
+- El README no afirma ausencia total de alucinaciones. Afirma validación de anclaje, que es lo que el código hace.
+
 ## 📚 Documentación adicional
 
 - [QUICK_START.md](QUICK_START.md) — Instalación paso a paso

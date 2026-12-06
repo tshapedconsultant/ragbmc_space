@@ -73,8 +73,10 @@ gradio_cached_examples/
 # Analytics
 analytics.json
 
-# Cursor / IDE local
-.cursor/
+# Cursor / IDE local. The shared guardrail is tracked.
+.cursor/*
+!.cursor/rules/
+!.cursor/rules/**
 
 # FAISS index (regenerable desde business-models-json.txt al arrancar)
 faiss_index/
