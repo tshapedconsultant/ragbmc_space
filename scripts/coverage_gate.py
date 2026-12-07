@@ -1,8 +1,8 @@
 """Line-coverage gates for canvas validation, grounding, and access control.
 
-85% is the measured application surface below. Retrieval (`rag_service`) and
-external audit sinks (`audit_anchor`) are printed in the log and are not part
-of that percentage: those modules are clients, not the grounding decision.
+85% is the measured application surface in ``GENERAL``. Retrieval and the
+external audit sinks stay out of that average, and each has its own floor so
+a drop is a CI failure.
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ CRITICAL = {
     "evidence_pack.py": 90.0,
     "audit_store.py": 90.0,
     "security.py": 90.0,
+    "rag_service.py": 80.0,
+    "audit_anchor.py": 90.0,
 }
 
 
@@ -58,6 +60,8 @@ def main() -> int:
     for name, minimum in CRITICAL.items():
         info = files.get(name)
         if info is None:
+            print(f"missing coverage entry for {name}")
+            failed = True
             continue
         percent = float(info["summary"]["percent_covered"])
         status = "ok" if percent + 1e-9 >= minimum else "below minimum"
