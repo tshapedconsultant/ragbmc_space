@@ -27,4 +27,10 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run tests
-        run: python -m pytest tests/ -v
+        run: |
+          python -m pytest tests/ -q --tb=short \
+            --cov=bmc_validator --cov=bmc_parser --cov=context_builder \
+            --cov=rag_service --cov=audit_store --cov=audit_anchor \
+            --cov=evidence_pack --cov=security --cov=api \
+            --cov-report=term-missing --cov-report=json:coverage.json
+          python scripts/coverage_gate.py
