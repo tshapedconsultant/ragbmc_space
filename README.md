@@ -439,7 +439,7 @@ python -m pytest tests/ -q
 
 CI (GitHub Actions) runs the suite on Python 3.11 and 3.12. LLM, embeddings, FAISS, and web search are stubbed in `test_e2e.py`: no API keys required.
 
-**Verified offline count:** **186** tests passed with `python -m pytest tests/ -q` (no network providers).
+**Verified offline count:** **205** tests passed with `python -m pytest tests/ -q` (no network providers).
 
 ### What tests prove without calling OpenAI
 
@@ -457,6 +457,8 @@ CI (GitHub Actions) runs the suite on Python 3.11 and 3.12. LLM, embeddings, FAI
 | Canvas header from session | `test_canvas_header.py` | No |
 | REST query, grounding ≥ 0.6, save + dedupe, evidence, audit chain | `test_e2e.py` | No (LLM / embeddings / FAISS / web stubbed) |
 | Hash-chain + tamper detect + Jira dry-run | `test_audit_store.py` | No |
+| Jira / Rekor / S3 sinks with HTTP faked | `test_audit_anchor.py` | No |
+| Query gate, trusted company, canvas write decisions | `test_rag_service_decisions.py` | No |
 | Auth open vs 401 / Bearer / 429 | `test_security.py` | No |
 | Gradio unmounted (`ENABLE_GRADIO_UI=false`) and 401 when token set | `test_gradio_gate.py` | No |
 | Persist lock + `ALLOW_CANVAS_PERSISTENCE=false` → 403 | `test_persistence.py` | No |

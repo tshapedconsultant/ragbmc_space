@@ -199,7 +199,7 @@ python -m pytest tests/ -q
 
 CI: Python 3.11 y 3.12. LLM, embeddings, FAISS y web search van stubbeados: no hacen falta API keys.
 
-**Conteo verificado offline:** **186** tests con `python -m pytest tests/ -q` (sin proveedores de red).
+**Conteo verificado offline:** **205** tests con `python -m pytest tests/ -q` (sin proveedores de red).
 
 La tabla de qué prueba cada archivo sin llamar a OpenAI está en [README.md](README.md#-tests).
 
