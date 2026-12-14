@@ -2,22 +2,25 @@
 Punto de entrada de la aplicación RAG Business Model Canvas.
 
 Autor: Andrés Lage
-Licencia: GNU GPL v3.0 — ver LICENSE
+SPDX-License-Identifier: Apache-2.0
 
 Arranque:
     1. RAGService       → JSONL + FAISS + LLM/embeddings
     2. RAGApplication   → orquestación de consulta, validación y persistencia
     3. FastAPI          → /search_and_answer, /export-evidence, /audit, rate limit + auth
-    4. Gradio UI        → montada en "/" (estado por sesión via gr.State)
+    4. Gradio UI        → montada en "/" si ENABLE_GRADIO_UI (estado por sesión via gr.State)
 
 Variables de entorno relevantes:
-    PORT, GRADIO_SERVER_NAME
+    PORT, GRADIO_SERVER_NAME, ENABLE_GRADIO_UI
     API_ACCESS_TOKEN, API_RATE_LIMIT_PER_MINUTE, TRUSTED_PROXIES
-    DATA_STORE, AUDIT_ANCHOR_SINKS
+    ALLOW_CANVAS_PERSISTENCE, DATA_STORE, AUDIT_ANCHOR_SINKS
 """
+
+from __future__ import annotations
 
 import logging
 import os
+from typing import Optional
 
 import uvicorn
 from dotenv import load_dotenv
@@ -31,7 +34,7 @@ from rag_service import RAGApplication, RAGService
 logger = logging.getLogger(__name__)
 
 
-def build_app(*, mount_ui: bool = True):
+def build_app(*, mount_ui: Optional[bool] = None):
     """Initialize shared services and return the FastAPI application."""
     logger.info("Initializing RAG services...")
     rag_service = RAGService()
@@ -40,9 +43,9 @@ def build_app(*, mount_ui: bool = True):
 
 
 def main():
-    """Inicializa servicios compartidos y arranca FastAPI + Gradio."""
+    """Inicializa servicios compartidos y arranca FastAPI (+ Gradio si está habilitado)."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-    app = build_app(mount_ui=True)
+    app = build_app()
     logger.info("Starting RAG Q&A system...")
 
     port = int(os.getenv("PORT", 8080))

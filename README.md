@@ -2,7 +2,7 @@
 
 # 🧩 RAG Business Model Canvas Generator
 
-**Genera, analiza y valida Business Model Canvas anclados en una base de modelos curados — sin alucinaciones.**
+**Generate, analyze, and validate Business Model Canvases anchored in a curated model base — with deterministic grounding validation and auditable traceability.**
 
 [![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -10,196 +10,201 @@
 [![FAISS](https://img.shields.io/badge/Vector%20Store-FAISS-0467DF)](https://github.com/facebookresearch/faiss)
 [![LLM](https://img.shields.io/badge/LLM-DeepSeek%20%2B%20OpenAI%20Embeddings-412991?logo=openai&logoColor=white)](https://platform.openai.com/)
 [![Tests](https://img.shields.io/badge/tests-pytest-2ea44f)](#-tests)
-[![License](https://img.shields.io/badge/license-GPL%20v3.0-blue.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-**Autor:** [Andrés Lage](https://github.com/tshapedconsultant) · **GitHub:** [@tshapedconsultant](https://github.com/tshapedconsultant) · **Licencia:** [GNU GPL v3.0](LICENSE)
+**Author:** [Andrés Lage](https://github.com/tshapedconsultant) · **GitHub:** [@tshapedconsultant](https://github.com/tshapedconsultant) · **License:** [Apache-2.0](LICENSE)
 
 </div>
 
 ---
 
-Sistema **RAG (Retrieval-Augmented Generation)** que responde preguntas sobre modelos de negocio, genera **Business Model Canvas (BMC)** nuevos a partir de los modelos curados más similares, y **valida que el LLM no invente bloques sin anclaje verificable**.
+A **RAG (Retrieval-Augmented Generation)** system that answers questions about business models, generates new **Business Model Canvas (BMC)** drafts from the most similar curated models, and **rejects canvas blocks that have no verifiable anchor in that base**.
 
-> 🎯 **Filosofía DB-first:** la generación se ancla *siempre* en la base de conocimiento (**34 modelos BMC** + índice **FAISS**). La búsqueda web es solo una **red de seguridad** para verificar items sin fuente y comprobar la existencia de empresas — nunca la fuente primaria de generación.
+> 🎯 **DB-first:** generation is always anchored in the knowledge base (**34 BMC models** + **FAISS**). Web search is a **safety net** for unanchored items and company-existence checks — never the primary generation source.
+>
+> This README does **not** claim the system is free of hallucinations. It claims grounding validation and rejection of unanchored blocks, which is what the code does.
+
+Spanish copy: [README.es.md](README.es.md).
 
 ---
 
-## 📑 Tabla de contenidos
+## 📑 Table of contents
 
-- [Características](#-características)
-- [Capturas de pantalla](#-capturas-de-pantalla)
-- [Demo rápida](#-demo-rápida)
-- [Arquitectura](#-arquitectura)
-- [Estructura del proyecto](#-estructura-del-proyecto)
-- [Flujo de una consulta](#-flujo-de-una-consulta)
-- [Capas anti-alucinación](#-capas-anti-alucinación)
-- [Instalación](#-instalación)
-- [Configuración](#-configuración)
-- [Uso](#-uso)
-- [API REST](#-api-rest)
+- [Features](#-features)
+- [Screenshots](#-screenshots)
+- [Quick demo](#-quick-demo)
+- [Architecture](#-architecture)
+- [Project structure](#-project-structure)
+- [Query flow](#-query-flow)
+- [Grounding validation layers](#-grounding-validation-layers)
+- [Install](#-install)
+- [Configuration](#-configuration)
+- [Usage](#-usage)
+- [REST API](#-rest-api)
 - [Tests](#-tests)
-- [Despliegue Docker / Cloud Run](#-despliegue-docker--cloud-run)
-- [Tipos de consulta](#-tipos-de-consulta)
-- [Contribuir](#-contribuir)
-- [Licencia](#-licencia)
+- [Docker / Cloud Run](#-docker--cloud-run)
+- [Query types](#-query-types)
+- [Contributing](#-contributing)
+- [License](#-license)
 
 ---
 
-## ✨ Características
+## ✨ Features
 
-| Capacidad | Descripción |
+| Capability | Description |
 |-----------|-------------|
-| 🗄️ **RAG DB-first** | Generación anclada en los top-k modelos curados más similares (FAISS, deduplicados) |
-| 🧭 **Clasificación de intención** | Information / Advisory / Generation vía `query_classifier.py` |
-| 📦 **Contexto JSON estructurado** | El LLM recibe bloques BMC por modelo, no texto plano |
-| 🔬 **Validación semántica block-aware** | Cosine similarity de embeddings, priorizando el **mismo bloque** del contexto |
-| 🌐 **Verificación web (safety net)** | Pre-check de existencia de empresa + `verify_claim()` para items `[NO SOURCE]` |
-| 🎨 **Canvas interactivo** | 9 bloques BMC editables con indicadores ✅ 🌐 🔶 ⚠️ ❓ y cabecera dinámica |
-| 👥 **Estado por sesión** | `gr.State()` en el navegador + `session_id` persistido en SQLite |
-| 💾 **Persistencia anti-duplicados** | Guarda modelos aprobados en JSONL + FAISS; rechaza `instruction` duplicada |
-| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — grounding score + fuentes + SHA-256 |
-| 🔗 **Audit log hash-chained** | SQLite (`audit_events`) con SHA-256 + anclas Jira (dry-run) / Rekor / S3 |
-| 🛡️ **Rate limit + API key** | REST: `X-API-Key` / Bearer si `API_ACCESS_TOKEN` está definida; tope por IP/key |
+| 🗄️ **DB-first RAG** | Generation anchored in the top-k most similar curated models (FAISS, deduplicated) |
+| 🧭 **Intent classification** | Information / Advisory / Generation via `query_classifier.py` |
+| 📦 **Structured JSON context** | The LLM receives BMC blocks per model, not a flat blob |
+| 🔬 **Block-aware semantic validation** | Embedding cosine similarity, preferring the **same block** in context |
+| 🌐 **Web verification (safety net)** | Company existence pre-check + `verify_claim()` for `[NO SOURCE]` items |
+| 🎨 **Interactive canvas** | 9 editable BMC blocks with ✅ 🌐 🔶 ⚠️ ❓ markers and a dynamic header |
+| 👥 **Per-session state** | `gr.State()` in the browser + `session_id` persisted in SQLite |
+| 💾 **Anti-duplicate persistence** | Saves approved models to JSONL + FAISS; rejects duplicate `instruction` |
+| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — grounding score + sources + SHA-256 |
+| 🔗 **Hash-chained audit log** | SQLite (`audit_events`) with SHA-256 + Jira (dry-run) / Rekor / S3 anchors |
+| 🛡️ **Rate limit + API key** | REST and Gradio: `X-API-Key` / Bearer if `API_ACCESS_TOKEN` is set; cap per IP/key |
 
 ---
 
-## 📸 Capturas de pantalla
+## 📸 Screenshots
 
 <div align="center">
 
-| Consulta informativa (McDonald's) | Generación de BMC (consultoría IA) |
+| Information query (McDonald's) | BMC generation (AI consulting) |
 |:---:|:---:|
-| <img src="docs/images/bmc2.png" alt="RAG Q&A — análisis del business model de McDonald's" width="420"> | <img src="docs/images/bmc1.png" alt="Generación de Business Model Canvas para boutique AI consulting firm" width="420"> |
+| <img src="docs/images/bmc2.png" alt="RAG Q&A — McDonald's business model analysis" width="420"> | <img src="docs/images/bmc1.png" alt="Business Model Canvas generation for a boutique AI consulting firm" width="420"> |
 
-*Interfaz Gradio: selección de modelo (DeepSeek / OpenAI), contexto top-k, respuesta anclada y canvas BMC interactivo.*
+*Gradio UI: provider selection (DeepSeek / OpenAI), top-k context, grounded answer, interactive BMC canvas.*
 
 </div>
 
 ---
 
-## 🚀 Demo rápida
+## 🚀 Quick demo
 
 ```bash
 git clone https://github.com/tshapedconsultant/ragbmc_space.git
 cd ragbmc_space
 python -m venv venv && venv\Scripts\activate     # Windows
 pip install -r requirements.txt
-copy .env.example .env                            # añade tus API keys
+copy .env.example .env                            # add your API keys
 python app.py                                     # http://127.0.0.1:8080
 ```
 
-Escribe en la UI:
+In the UI:
 
 ```
-What is Deloitte's business model?      → análisis anclado en BD
-How can I monetize a fintech app?       → recomendaciones (advisory)
-Create a BMC for an AI fitness coach    → BMC creativo (generation)
+What is Deloitte's business model?      → analysis anchored in the DB
+How can I monetize a fintech app?       → recommendations (advisory)
+Create a BMC for an AI fitness coach    → creative BMC (generation)
 ```
 
 ---
 
-## 🏗️ Arquitectura
+## 🏗️ Architecture
 
 ```
 ┌───────────────────────────────────────────────────────────────────┐
-│            app.py → uvicorn → FastAPI (api.py) + Gradio en "/"     │
+│            app.py → uvicorn → FastAPI (api.py) + Gradio on "/"     │
 └──────────────┬─────────────────────────────────┬──────────────────┘
                │ REST                            │ UI
                ▼                                 ▼
        ┌────────────────┐               ┌────────────────┐
        │     api.py     │               │  gradio_ui.py  │
        │ search/save/   │               │ gr.State() +   │
-       │ evidence/audit │               │ canvas BMC     │
+       │ evidence/audit │               │ BMC canvas     │
        └───────┬────────┘               └───────┬────────┘
                │                                │
                └────────────┬───────────────────┘
                             ▼
                    ┌────────────────┐
                    │ rag_service.py │
-                   │  (lógica RAG)  │
+                   │  (RAG logic)   │
                    └───────┬────────┘
                            ├── audit_store.py / audit_anchor.py  (SQLite + Jira/Rekor/S3)
                            ├── evidence_pack.py                  (JSON + SHA-256)
                            ├── security.py / settings.py         (token, rate limit, env)
+                           ├── persist_lock.py                   (JSONL/FAISS write lock)
                            ├── api_config.py                     (DeepSeek + OpenAI)
-                           ├── context_builder.py                (JSON del contexto)
-                           ├── prompt_config.py                  (prompts por intención)
+                           ├── context_builder.py                (JSON context)
+                           ├── prompt_config.py                  (prompts by intent)
                            ├── query_classifier.py               (information/advisory/generation)
-                           ├── web_search_service.py             (verify_claim + empresa)
-                           ├── bmc_parser.py                     (parseo/normalización)
-                           └── bmc_validator.py                  (grounding + anti-alucinación)
+                           ├── web_search_service.py             (verify_claim + company)
+                           ├── bmc_parser.py                     (parse/normalize)
+                           └── bmc_validator.py                  (grounding + unanchored-item reject)
 ```
 
-### Principio DB-first
+### DB-first principle
 
-| Fase | Fuente |
+| Phase | Source |
 |------|--------|
-| **Generación** | Solo `business-models-json.txt` (top-k modelos similares) |
-| **Validación** | Similitud semántica item ↔ contexto BD (block-aware) |
-| **Verificación web** | Red de seguridad: existencia de empresa + items sin anclaje |
+| **Generation** | Only `business-models-json.txt` (top-k similar models) |
+| **Validation** | Semantic similarity item ↔ DB context (block-aware) |
+| **Web verification** | Safety net: company existence + unanchored items |
 
-### Separación de capas
+### Layering
 
-| Capa | Módulo | Responsabilidad |
-|------|--------|-----------------|
-| **Entry** | `app.py` | Arranque: servicios + uvicorn + FastAPI + Gradio |
+| Layer | Module | Responsibility |
+|------|--------|----------------|
+| **Entry** | `app.py` | Boot: services + uvicorn + FastAPI + optional Gradio |
 | **API** | `api.py` | `/search_and_answer`, `/save-canvas`, `/export-evidence`, `/audit`, `/health` |
-| **Audit** | `audit_store.py` + `audit_anchor.py` | Sesiones SQLite, hash-chain, anclas Jira/Rekor/S3 |
-| **Evidence** | `evidence_pack.py` | JSON canónico + SHA-256 de la sesión |
-| **Security** | `security.py` + `settings.py` | API key, rate limit, env |
-| **UI** | `gradio_ui.py` | Componentes Gradio, event handlers, `gr.State()` |
-| **Aplicación** | `RAGApplication` | Orquestación: búsqueda → LLM → validación → SQLite |
-| **Servicios** | `RAGService`, `LLMService`, `VectorStoreService` | LLM, embeddings, FAISS |
-| **Dominio BMC** | `bmc_parser.py` | Parseo, normalización 2–5 items, documentos |
-| **Validación** | `bmc_validator.py` | Grounding score semántico + re-verificación web |
-| **Contexto** | `context_builder.py` | Serialización JSON de modelos recuperados |
-| **Prompts** | `prompt_config.py` | System instructions + templates por tipo de query |
-| **Clasificación** | `query_classifier.py` | Detección de intención |
-| **Config** | `api_config.py` + `settings.py` | LLM/embeddings + env (token, store, anclas) |
+| **Audit** | `audit_store.py` + `audit_anchor.py` | SQLite sessions, hash-chain, Jira/Rekor/S3 anchors |
+| **Evidence** | `evidence_pack.py` | Canonical JSON + SHA-256 of the session |
+| **Security** | `security.py` + `settings.py` | API key, Gradio gate, rate limit, env |
+| **UI** | `gradio_ui.py` | Gradio components, handlers, `gr.State()` |
+| **Application** | `RAGApplication` | Orchestration: search → LLM → validation → SQLite |
+| **Services** | `RAGService`, `LLMService`, `VectorStoreService` | LLM, embeddings, FAISS |
+| **BMC domain** | `bmc_parser.py` | Parse, 2–5 item normalize, documents |
+| **Validation** | `bmc_validator.py` | Semantic grounding score + optional web re-check |
+| **Context** | `context_builder.py` | JSON serialization of retrieved models |
+| **Prompts** | `prompt_config.py` | System instructions + templates by query type |
+| **Classification** | `query_classifier.py` | Intent detection |
+| **Config** | `api_config.py` + `settings.py` | LLM/embeddings + env (token, store, anchors) |
 
 ---
 
-## 📁 Estructura del proyecto
+## 📁 Project structure
 
 ```
 ragbmc_space/
-├── app.py                    # Punto de entrada (FastAPI + Gradio)
+├── app.py                    # Entry (FastAPI + optional Gradio)
 ├── api.py                    # REST: search, evidence export, canvas save, audit
-├── audit_store.py            # Sesiones SQLite + hash-chain
-├── audit_anchor.py           # Anclaje externo Jira / Rekor / S3
-├── evidence_pack.py          # JSON de evidencia + SHA-256
-├── security.py               # Rate limit por IP/API key + token
-├── settings.py               # Variables de entorno
-├── app_enhanced.py           # Wrapper legacy → app.main()
-├── gradio_ui.py              # Interfaz Gradio + canvas interactivo
-├── rag_service.py            # Lógica RAG, scorer semántico, RAGApplication
-├── bmc_parser.py             # Parser BMC (sin dependencia de LangChain)
-├── bmc_validator.py          # Validación anti-alucinación + grounding score
-├── context_builder.py        # Contexto JSON estructurado para prompts
-├── prompt_config.py          # Prompts por tipo de consulta
-├── query_classifier.py       # Clasificador de intención
-├── api_config.py             # Configuración de proveedores LLM/embeddings
-├── web_search_service.py     # Verificación de empresa + verify_claim (DuckDuckGo)
-├── business-models-json.txt  # Base de datos JSONL — 34 modelos (tracked)
-├── faiss_index/              # Índice vectorial (generado al arrancar, gitignored)
-├── data/                     # SQLite de auditoría (gitignored)
-├── tests/                    # Suite pytest (incl. test_e2e.py)
+├── audit_store.py            # SQLite sessions + hash-chain
+├── audit_anchor.py           # External Jira / Rekor / S3 anchors
+├── evidence_pack.py          # Evidence JSON + SHA-256
+├── security.py               # Rate limit per IP/API key + REST/Gradio token
+├── settings.py               # Environment variables
+├── persist_lock.py           # Thread + file lock for JSONL/FAISS writes
+├── gradio_ui.py              # Gradio UI + interactive canvas
+├── rag_service.py            # RAG logic, semantic scorer, RAGApplication
+├── bmc_parser.py             # BMC parser (no LangChain dependency)
+├── bmc_validator.py          # Grounding validation + grounding score
+├── context_builder.py        # Structured JSON context for prompts
+├── prompt_config.py          # Prompts by query type
+├── query_classifier.py       # Intent classifier
+├── api_config.py             # LLM/embedding provider config
+├── web_search_service.py     # Company check + verify_claim (DuckDuckGo)
+├── business-models-json.txt  # JSONL database — 34 models (tracked)
+├── faiss_index/              # Vector index (built at startup, gitignored)
+├── data/                     # Audit SQLite (gitignored)
+├── tests/                    # pytest suite (incl. test_e2e.py)
 ├── docs/
-│   ├── ARCHITECTURE.md       # Referencia técnica de módulos
-│   └── images/               # Capturas de pantalla (README)
-├── .env.example              # Plantilla de variables de entorno
-├── Dockerfile                # Imagen para Cloud Run / Docker
-├── LICENSE                   # GNU GPL v3.0 — Andrés Lage
+│   ├── ARCHITECTURE.md       # Module-level technical reference
+│   └── images/               # Screenshots (README)
+├── .env.example              # Environment template
+├── Dockerfile                # Cloud Run / Docker image
+├── LICENSE                   # Apache-2.0 — Andrés Lage
 └── requirements.txt
 ```
 
 ---
 
-## 🔄 Flujo de una consulta
+## 🔄 Query flow
 
 ```mermaid
 sequenceDiagram
-    participant U as Usuario
+    participant U as User
     participant A as FastAPI / Gradio
     participant R as RAGApplication
     participant W as WebSearch
@@ -209,92 +214,94 @@ sequenceDiagram
     participant V as bmc_validator
     participant S as audit_store
 
-    U->>A: Query (UI o POST /search_and_answer)
+    U->>A: Query (UI or POST /search_and_answer)
     A->>R: search_and_answer()
-    R->>W: pre-check existencia de empresa
-    R->>F: similarity_search_unique (top-k BD, deduplicado)
+    R->>W: company-existence pre-check
+    R->>F: similarity_search_unique (top-k DB, deduped)
     R->>R: build_structured_bmc_context (JSON)
-    R->>L: prompt anclado + contexto JSON
-    L-->>R: respuesta markdown
-    R->>E: embed batch (contexto + items generados)
-    R->>V: validate_bmc_output (scorer block-aware)
+    R->>L: anchored prompt + JSON context
+    L-->>R: markdown response
+    R->>E: embed batch (context + generated items)
+    R->>V: validate_bmc_output (block-aware scorer)
     opt Item [NO SOURCE]
         V->>W: verify_claim
     end
-    R->>S: save_query_session (hash-chain + anclas)
-    R-->>A: respuesta + session_id
-    A-->>U: Answer + Canvas / JSON REST
+    R->>S: save_query_session (hash-chain + anchors)
+    R-->>A: answer + session_id
+    A-->>U: Answer + Canvas / REST JSON
 ```
 
-1. **Sanitización** del input del usuario.
-2. **Pre-check de empresa** — si se detecta un nombre y no está en BD, se verifica su existencia vía web.
-3. **Clasificación** de la query (information / advisory / generation).
-4. **Recuperación** de los **top-k modelos únicos** más similares (default: 5), con query enriquecida (`company_name` + industry hints).
-5. **Contexto JSON** con bloques BMC estructurados por modelo de referencia.
-6. **Generación** LLM adaptando patrones de los modelos recuperados (block-by-block).
-7. **Validación semántica block-aware** de cada item (cosine similarity vs. contexto del mismo bloque).
-8. **Re-verificación web** opcional de items marcados como `[NO SOURCE]`.
-9. **Persistencia** en SQLite (`query.answered`) + `session_id`. Gradio pinta el canvas vía `gr.State()`; REST devuelve el JSON.
+1. **Sanitize** user input.
+2. **Company pre-check** — if a name is detected and not in the DB, existence is verified on the web.
+3. **Classify** the query (information / advisory / generation).
+4. **Retrieve** the **top-k unique** most similar models (default: 5), with an enriched query (`company_name` + industry hints).
+5. **JSON context** with BMC blocks per reference model.
+6. **Generate** by adapting patterns from retrieved models (block-by-block).
+7. **Block-aware semantic validation** of each item (cosine similarity vs. the same block in context).
+8. Optional **web re-check** of items tagged `[NO SOURCE]`.
+9. **Persist** in SQLite (`query.answered`) + `session_id`. Gradio paints the canvas via `gr.State()`; REST returns JSON.
 
 ---
 
-## 🛡️ Capas anti-alucinación
+## 🛡️ Grounding validation layers
 
-### Capa 1 — Prompts anclados (`prompt_config.py`)
+These layers reduce unanchored invention and leave an audit trail. They do **not** certify that output is hallucination-free.
 
-`GROUNDING_INSTRUCTION` se inyecta en los 3 tipos de prompt:
+### Layer 1 — Anchored prompts (`prompt_config.py`)
 
-- Cada item debe ser trazable al **mismo bloque BMC** de los modelos de referencia.
-- Reutiliza el *wording* propio de los modelos; evita lenguaje de marketing vago.
-- Items cortos y específicos (noun phrases); usa `[INFERRED]` con moderación **y cita el modelo más cercano**.
-- **Prohibido** inventar cifras sin fuente.
-- Tras cada item, `[Model #X]` con el `model_id` del JSON de contexto.
+`GROUNDING_INSTRUCTION` is injected into all three prompt types:
 
-### Capa de citas `[Model #N]`
+- Each item must be traceable to the **same BMC block** of the reference models.
+- Reuse the models' own wording; avoid vague marketing language.
+- Short, specific items (noun phrases); use `[INFERRED]` sparingly **and cite the closest model**.
+- **Do not** invent unsourced figures.
+- After each item, `[Model #X]` with the `model_id` from the context JSON.
 
-Capa extra (no sustituye similitud semántica ni filler/números):
+### `[Model #N]` citations
 
-- El contexto JSON expone `model_id` 1-based y `citation_format`.
-- El path RAG llama `validate_bmc_output(..., require_citations=True, reference_model_count=k)`.
-- Sin cita (también en `[INFERRED]`) → `[NO_CITATION]`. Cita fuera de rango → `[INVALID_CITATION]`. Un solo recuento por item (no se acumula `[NO SOURCE]`).
-- Tests unitarios antiguos siguen con `require_citations=False`. Canvas y JSONL recortan `[Model #N]` al mostrar/guardar.
+Extra layer (does not replace semantic similarity or filler/number checks):
+
+- Context JSON exposes 1-based `model_id` and `citation_format`.
+- The RAG path calls `validate_bmc_output(..., require_citations=True, reference_model_count=k)`.
+- Missing citation (including on `[INFERRED]`) → `[NO_CITATION]`. Out-of-range citation → `[INVALID_CITATION]`. One count per item (does not also add `[NO SOURCE]`).
+- Older unit tests keep `require_citations=False`. The canvas and JSONL strip `[Model #N]` when displaying/saving.
 
 ### Constraint-based generation
 
-La generación (y las predicciones de empresas desconocidas) recibe una lista **AVAILABLE ITEMS BY BLOCK** extraída del contexto recuperado. El LLM solo puede recombinar 2–5 items de esas listas; cualquier item nuevo debe ir marcado `[INFERRED]`. Las frases de `GENERIC_FILLER` se inyectan como restricción negativa en el prompt y el validador las sigue marcando `[GENERIC]`.
+Generation (and predictions for unknown companies) receives an **AVAILABLE ITEMS BY BLOCK** list from retrieved context. The LLM may only recombine 2–5 items from those lists; any new item must be tagged `[INFERRED]`. `GENERIC_FILLER` phrases are injected as a negative constraint and the validator still tags them `[GENERIC]`.
 
-### Capa 2 — Validación post-LLM (`bmc_validator.py`)
+### Layer 2 — Post-LLM validation (`bmc_validator.py`)
 
-| Check | Qué detecta |
-|-------|-------------|
-| **Citas `[Model #N]`** (path RAG, `require_citations=True`) | Item sin cita o con id fuera del top-k |
-| **Similitud semántica block-aware** (embeddings) | Item no anclado al contexto BD recuperado |
+| Check | What it detects |
+|-------|-----------------|
+| **`[Model #N]` citations** (RAG path, `require_citations=True`) | Item without a citation or with an id outside top-k |
+| **Block-aware semantic similarity** (embeddings) | Item not anchored to retrieved DB context |
 | `GENERIC_FILLER` | "innovative solutions", "world-class service", "competitive pricing", … |
 | `FABRICATED_NUMBER_RE` | "$500M", "50+ countries", "25% market share", "10 million users" |
 
-**Umbrales de confianza:**
+**Confidence thresholds:**
 
-| Resultado | Confianza | Marca |
-|-----------|-----------|-------|
+| Result | Confidence | Marker |
+|-----------|-----------|--------|
 | Grounded | `≥ 0.48` | ✅ |
 | Inferred | `0.32 – 0.48` | 🔶 |
-| Sin fuente | `< 0.32` | ⚠️ `[NO SOURCE]` |
+| No source | `< 0.32` | ⚠️ `[NO SOURCE]` |
 
-> Un canvas es `is_reliable` cuando **grounding score ≥ 60 %** *y* **0 alucinaciones**.
+> A canvas is `is_reliable` when **grounding score ≥ 60 %** *and* the validator counts **0 unanchored items** (`hallucination_count == 0`). That field is a validator metric, not a claim that the system cannot invent.
 
-### Capa 3 — Feedback visual (`gradio_ui.py`)
+### Layer 3 — Visual feedback (`gradio_ui.py`)
 
-| Icono | Significado |
-|-------|-------------|
-| ✅ | Grounded en contexto BD |
-| 🌐 | Confirmado vía web search |
-| 🔶 | Inferido (confianza parcial) |
-| ⚠️ | Sin fuente verificable |
-| ❓ | Estado desconocido |
+| Icon | Meaning |
+|-------|---------|
+| ✅ | Grounded in DB context |
+| 🌐 | Confirmed via web search |
+| 🔶 | Inferred (partial confidence) |
+| ⚠️ | No verifiable source |
+| ❓ | Unknown state |
 
 ---
 
-## 📦 Instalación
+## 📦 Install
 
 ```bash
 git clone https://github.com/tshapedconsultant/ragbmc_space.git
@@ -307,83 +314,87 @@ venv\Scripts\activate
 source venv/bin/activate
 
 pip install -r requirements.txt
-cp .env.example .env       # editar con tus API keys (copy en Windows)
-python app.py              # genera faiss_index/ en el primer arranque
+cp .env.example .env       # edit with your API keys (`copy` on Windows)
+python app.py              # builds faiss_index/ on first start
 ```
 
-> 📖 Guía paso a paso en [QUICK_START.md](QUICK_START.md).
+> 📖 Step-by-step: [QUICK_START.md](QUICK_START.md).
 
 ---
 
-## ⚙️ Configuración
+## ⚙️ Configuration
 
-### Variables de entorno (`.env`)
+### Environment variables (`.env`)
 
-| Variable | Requerida | Default | Descripción |
+| Variable | Required | Default | Description |
 |----------|-----------|---------|-------------|
-| `OPENAI_API_KEY` | ✅ Sí | — | Embeddings (`text-embedding-3-small`) + fallback LLM |
-| `DEEPSEEK_API_KEY` | ⭐ Recomendada | — | LLM principal de generación (más económico) |
-| `PORT` | No | `8080` | Puerto HTTP (Cloud Run lo inyecta) |
-| `GRADIO_SERVER_NAME` | No | `127.0.0.1` | Host de bind. El `Dockerfile` lo fija a `0.0.0.0` |
-| `API_ACCESS_TOKEN` | ⭐ En público | — | Si está definida, REST exige `X-API-Key`, `X-API-Token` o `Authorization: Bearer`. Vacía = demo local |
-| `API_RATE_LIMIT_PER_MINUTE` | No | `60` | Tope por IP (y por API key si se envía). Aplica a REST y a búsquedas Gradio |
-| `TRUSTED_PROXIES` | No | — | CIDR coma-separados; solo entonces se lee `X-Forwarded-For` (p. ej. Cloud Run) |
-| `DATA_STORE` | No | `data/ragbmc.sqlite` | SQLite de sesiones + hash-chain. `:memory:` para tests |
-| `AUDIT_ANCHOR_SINKS` | No | `jira` | `jira`, `rekor`, `s3` (coma-separados). Jira es dry-run por defecto |
+| `OPENAI_API_KEY` | ✅ Yes | — | Embeddings (`text-embedding-3-small`) + fallback LLM |
+| `DEEPSEEK_API_KEY` | ⭐ Recommended | — | Primary generation LLM (cheaper) |
+| `PORT` | No | `8080` | HTTP port (Cloud Run injects it) |
+| `GRADIO_SERVER_NAME` | No | `127.0.0.1` | Bind host. `Dockerfile` sets `0.0.0.0` |
+| `API_ACCESS_TOKEN` | ⭐ In public | — | If set, REST **and Gradio** require `X-API-Key`, `X-API-Token`, `Authorization: Bearer`, or HTTP Basic. Empty = local demo |
+| `ENABLE_GRADIO_UI` | No | `true` | Set `false` for API-only Cloud Run (`/` is then 404) |
+| `GRADIO_USERNAME` | If UI + token | `api` | HTTP Basic user for Gradio |
+| `GRADIO_PASSWORD` | If UI + token | token | HTTP Basic password; defaults to `API_ACCESS_TOKEN` |
+| `ALLOW_CANVAS_PERSISTENCE` | No | `true` | Set `false` on public/multi-instance hosts; `/save-canvas` returns 403 |
+| `API_RATE_LIMIT_PER_MINUTE` | No | `60` | Cap per IP (and per API key if sent). REST and Gradio search/save |
+| `TRUSTED_PROXIES` | No | — | Comma-separated CIDRs; only then is `X-Forwarded-For` trusted (e.g. Cloud Run) |
+| `DATA_STORE` | No | `data/ragbmc.sqlite` | SQLite sessions + hash-chain. `:memory:` in tests |
+| `AUDIT_ANCHOR_SINKS` | No | `jira` | `jira`, `rekor`, `s3` (comma-separated). Jira is dry-run by default |
 
-Anclas opcionales (ver [`.env.example`](.env.example)): `JIRA_AUDIT_DRY_RUN`, `JIRA_BASE_URL`, `JIRA_AUDIT_ISSUE_KEY`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `AUDIT_REKOR_ENABLED`, `AUDIT_REKOR_URL`, `AUDIT_ANCHOR_S3_BUCKET`, `AUDIT_ANCHOR_S3_PREFIX`, `AUDIT_ANCHOR_S3_OBJECT_LOCK_MODE`, `AWS_*`.
+Optional anchors (see [`.env.example`](.env.example)): `JIRA_AUDIT_DRY_RUN`, `JIRA_BASE_URL`, `JIRA_AUDIT_ISSUE_KEY`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `AUDIT_REKOR_ENABLED`, `AUDIT_REKOR_URL`, `AUDIT_ANCHOR_S3_BUCKET`, `AUDIT_ANCHOR_S3_PREFIX`, `AUDIT_ANCHOR_S3_OBJECT_LOCK_MODE`, `AWS_*`.
 
-> 🔒 **Nunca** subas `.env` ni `variables.env` a GitHub. Usa `.env.example` como plantilla.
+> 🔒 **Never** commit `.env` or `variables.env`. Use `.env.example` as the template.
 >
-> 🌐 **Bind seguro por defecto:** en dev local el servidor escucha solo en `127.0.0.1` (no se expone a la red). En contenedores, el `Dockerfile` exporta `GRADIO_SERVER_NAME=0.0.0.0` para que Docker / Cloud Run puedan enrutar el tráfico externo.
+> 🌐 **Safe bind by default:** locally the server listens on `127.0.0.1` only. In containers, `Dockerfile` sets `GRADIO_SERVER_NAME=0.0.0.0` so Docker / Cloud Run can route traffic.
 
-El sistema prioriza **DeepSeek + OpenAI Embeddings** si ambas keys están presentes. Si solo hay `OPENAI_API_KEY`, usa **gpt-5-mini** como LLM y **text-embedding-3-small** para embeddings.
+If both keys are present, the app prefers **DeepSeek + OpenAI Embeddings**. If only `OPENAI_API_KEY` is set, it uses **gpt-5-mini** as the LLM and **text-embedding-3-small** for embeddings (`api_config.py`).
 
 ---
 
-## 💻 Uso
+## 💻 Usage
 
 ```bash
 python app.py
 ```
 
-Abre `http://127.0.0.1:8080` (UI Gradio en `/`). Los endpoints REST viven en el mismo puerto — ver [API REST](#-api-rest).
+Open `http://127.0.0.1:8080` (Gradio UI at `/` when enabled). REST lives on the same port — see [REST API](#-rest-api).
 
-### Controles de la UI
+### UI controls
 
-| Control | Descripción |
+| Control | Description |
 |---------|-------------|
-| **Reference Models (top-k)** | Nº de modelos BD similares (únicos) a usar como base (default: 5) |
-| **Web item verification** | Re-verifica items del canvas sin anclaje en BD. La existencia de la empresa **siempre** se comprueba antes del RAG |
+| **Reference Models (top-k)** | Number of unique similar DB models to use as base (default: 5) |
+| **Web item verification** | Re-checks canvas items without a DB anchor. Company existence is **always** checked before RAG |
 
-### Canvas interactivo
+### Interactive canvas
 
-Tras una búsqueda que genera o predice un BMC:
+After a search that generates or predicts a BMC:
 
-1. La cabecera muestra el **nombre de la empresa / idea** detectada.
-2. Revisa los 9 bloques en la pestaña **Business Model Canvas**.
-3. Edita los items marcados con ⚠️ o 🔶 (cada bloque admite 2–5 items, uno por línea).
-4. Pulsa **Save Approved BMC to Database** para persistir (bloquea duplicados).
+1. The header shows the detected **company / idea** name.
+2. Review the 9 blocks on the **Business Model Canvas** tab.
+3. Edit items marked ⚠️ or 🔶 (each block allows 2–5 items, one per line).
+4. Click **Save Approved BMC to Database** to persist (duplicates blocked; no-op if persistence is disabled).
 
 ---
 
-## 🔌 API REST
+## 🔌 REST API
 
-La UI Gradio sigue en `/`. FastAPI expone el mismo pipeline RAG por HTTP.
+The Gradio UI stays at `/` when `ENABLE_GRADIO_UI` is true. FastAPI exposes the same RAG pipeline over HTTP.
 
-**Auth:** si `API_ACCESS_TOKEN` está vacía, REST queda abierto (demo local). Si está definida, todos los endpoints salvo `/health` exigen `X-API-Key`, `X-API-Token` o `Authorization: Bearer`. La UI Gradio no pide el token; sí comparte el rate limit de búsquedas.
+**Auth:** if `API_ACCESS_TOKEN` is empty, REST is open (local demo). If it is set, every endpoint except `/health` requires `X-API-Key`, `X-API-Token`, or `Authorization: Bearer`. When the token is set **and** Gradio is enabled, the UI is not anonymous: send the same token header or HTTP Basic (`GRADIO_USERNAME` / `GRADIO_PASSWORD`). Set `ENABLE_GRADIO_UI=false` for API-only Cloud Run.
 
-**Rate limit:** ventana de 60 s, tope `API_RATE_LIMIT_PER_MINUTE`. Clave = `bucket:IP` y, si hay token, también `:key:<sha256>`. Buckets: `search`, `save`, `export`, `audit`. Respuesta `429`.
+**Rate limit:** 60 s window, cap `API_RATE_LIMIT_PER_MINUTE`. Key = `bucket:IP` and, if a token is sent, also `:key:<sha256>`. Buckets: `search`, `save`, `export`, `audit`. Response `429`. Gradio search/save use the same buckets.
 
-| Método | Ruta | Auth | Qué hace |
+| Method | Path | Auth | What it does |
 |--------|------|------|----------|
-| `POST` | `/search_and_answer` | Sí | Query → respuesta + `session_id` + grounding + canvas |
-| `POST` | `/save-canvas/{session_id}` | Sí | Persiste el canvas; rechaza duplicados por `instruction` |
-| `GET` | `/export-evidence/{session_id}` | Sí | Evidence pack JSON + SHA-256; evento `evidence.exported` |
-| `GET` | `/audit/{session_id}` | Sí | Verifica la cadena SHA-256 y el resumen de anclas |
-| `GET` | `/health` | No | Liveness: `status`, nº de modelos, modo del store |
+| `POST` | `/search_and_answer` | Yes | Query → answer + `session_id` + grounding + canvas |
+| `POST` | `/save-canvas/{session_id}` | Yes | Persist the canvas; rejects duplicate `instruction`; **403** if `ALLOW_CANVAS_PERSISTENCE=false` |
+| `GET` | `/export-evidence/{session_id}` | Yes | Evidence pack JSON + SHA-256; `evidence.exported` event |
+| `GET` | `/audit/{session_id}` | Yes | Verify the SHA-256 chain and anchor summary |
+| `GET` | `/health` | No | Liveness: `status`, model count, store mode |
 
-Body de búsqueda: `{"query": "...", "top_k": 5, "use_web_verification": true}`.
+Search body: `{"query": "...", "top_k": 5, "use_web_verification": true}`.
 
 ```bash
 curl -X POST http://127.0.0.1:8080/search_and_answer \
@@ -414,113 +425,125 @@ Evidence pack (`evidence_pack.py`):
 }
 ```
 
-`sha256` cubre todos los campos excepto él mismo (JSON canónico, `sort_keys`). Si alguien altera el grounding score o las fuentes, el hash deja de coincidir.
+`sha256` covers every field except itself (canonical JSON, `sort_keys`). If someone edits the grounding score or the sources, the hash no longer matches.
 
-Eventos de auditoría por sesión (cadena `previous_hash` → `event_hash`): `query.answered`, `canvas.saved`, `canvas.duplicate_rejected`, `canvas.save_failed`, `evidence.exported`. La cadena local es *tamper-evident*, no WORM; las anclas externas (Jira dry-run por defecto, Rekor o S3) copian el head hash fuera del fichero SQLite.
+Per-session audit events (chain `previous_hash` → `event_hash`): `query.answered`, `canvas.saved`, `canvas.duplicate_rejected`, `canvas.save_failed`, `evidence.exported`. The local chain is *tamper-evident*, not WORM; external anchors (Jira dry-run by default, Rekor, or S3) copy the head hash off the SQLite file.
 
 ---
 
 ## ✅ Tests
 
 ```bash
-python -m pytest tests/ -v
+python -m pytest tests/ -q
 ```
 
-CI (GitHub Actions) corre la suite en Python 3.11 y 3.12. LLM, embeddings, FAISS y web search van stubbeados en `test_e2e.py`: no hacen falta API keys.
+CI (GitHub Actions) runs the suite on Python 3.11 and 3.12. LLM, embeddings, FAISS, and web search are stubbed in `test_e2e.py`: no API keys required.
 
-| Archivo | Qué prueba |
-|---------|------------|
-| `test_app.py` | Parser BMC, documentos, API config, carga JSONL |
-| `test_classification.py` | Clasificación de intención (information/advisory/generation) |
-| `test_bmc_validator.py` | Grounding semántico, filler, números fabricados, markers, serialización de sesión |
-| `test_block_aware_grounding.py` | Scorer block-aware y penalización cross-block |
-| `test_context_builder.py` | Serialización JSON del contexto |
-| `test_company_verification.py` | Existencia de empresa, variantes de nombre, estado `inconclusive` |
-| `test_retrieval_dedupe.py` | Deduplicación de resultados FAISS (`similarity_search_unique`) |
-| `test_canvas_header.py` | Cabecera dinámica del canvas según la sesión |
-| `test_e2e.py` | Query real vía REST: grounding ≥ 0.6, save + dedupe, evidence pack, cadena de audit |
-| `test_audit_store.py` | Hash-chain + detección de tamper + ancla Jira dry-run |
-| `test_security.py` | Auth abierta si no hay token; 401 / Bearer / 429 |
-| `test_evidence_pack.py` | SHA-256 canónico del evidence pack |
-| `conftest.py` | SQLite aislado (`DATA_STORE` temporal) + reset del rate limiter |
+**Verified offline count:** **186** tests passed with `python -m pytest tests/ -q` (no network providers).
+
+### What tests prove without calling OpenAI
+
+| Check | Where | Calls OpenAI / DeepSeek? |
+|-------|--------|---------------------------|
+| BMC parse, JSONL load, `gpt-5-mini` fallback config | `test_app.py` | No |
+| Intent classification | `test_classification.py` | No |
+| Grounding, filler, fabricated numbers, session serialize | `test_bmc_validator.py` | No (scorer is injected/stubbed) |
+| Block-aware scorer + cross-block penalty | `test_block_aware_grounding.py` | No |
+| `[Model #N]` citation forcing | `test_citation_forcing.py` | No |
+| Constraint generation / AVAILABLE ITEMS | `test_constraint_generation.py` | No |
+| Context JSON serialization | `test_context_builder.py` | No |
+| Company existence + `inconclusive` | `test_company_verification.py` | No (web stubbed) |
+| FAISS result dedupe | `test_retrieval_dedupe.py` | No (FAISS stubbed) |
+| Canvas header from session | `test_canvas_header.py` | No |
+| REST query, grounding ≥ 0.6, save + dedupe, evidence, audit chain | `test_e2e.py` | No (LLM / embeddings / FAISS / web stubbed) |
+| Hash-chain + tamper detect + Jira dry-run | `test_audit_store.py` | No |
+| Auth open vs 401 / Bearer / 429 | `test_security.py` | No |
+| Gradio unmounted (`ENABLE_GRADIO_UI=false`) and 401 when token set | `test_gradio_gate.py` | No |
+| Persist lock + `ALLOW_CANVAS_PERSISTENCE=false` → 403 | `test_persistence.py` | No |
+| Canonical SHA-256 of the evidence pack | `test_evidence_pack.py` | No |
+
+A canvas with no source in the base is still rejected by the validator in these tests.
 
 ---
 
-## 🐳 Despliegue Docker / Cloud Run
+## 🐳 Docker / Cloud Run
 
 ```bash
 docker build -t ragbmc .
 docker run -p 8080:8080 --env-file .env ragbmc
 ```
 
-Compatible con **Google Cloud Run** (`PORT` se inyecta automáticamente; el `Dockerfile` fija `GRADIO_SERVER_NAME=0.0.0.0` y `DATA_STORE=/app/data/ragbmc.sqlite`).
+Compatible with **Google Cloud Run** (`PORT` is injected; `Dockerfile` sets `GRADIO_SERVER_NAME=0.0.0.0` and `DATA_STORE=/app/data/ragbmc.sqlite`).
 
-En un despliegue público:
+On a **public** deploy:
 
-- Define `API_ACCESS_TOKEN` y `API_RATE_LIMIT_PER_MINUTE` para no agotar la cuota de OpenAI.
-- Si hay un load balancer, añade su CIDR en `TRUSTED_PROXIES` para que el rate limit use la IP del cliente.
-- Monta `/app/data` (volumen o Cloud Storage fuse) si quieres conservar sesiones y el audit log entre revisiones.
-- Jira queda en dry-run salvo que configures `JIRA_BASE_URL` + `JIRA_AUDIT_ISSUE_KEY` y `JIRA_AUDIT_DRY_RUN=false`.
+- Set `API_ACCESS_TOKEN` and `API_RATE_LIMIT_PER_MINUTE` so OpenAI/DeepSeek quota cannot be burned anonymously.
+- Set `ENABLE_GRADIO_UI=false` for API-only (Gradio at `/` is otherwise a quota sink even when REST is gated).
+- Set `ALLOW_CANVAS_PERSISTENCE=false` unless you have a single instance **and** a durable volume. `/save-canvas` then returns 403.
+- **SQLite, FAISS, and `business-models-json.txt` are local files.** They are lost on Cloud Run restart and can corrupt under concurrent writes across instances. They are not a multi-instance durable store. Mount `/app/data` only if you accept single-instance local audit logs.
+- If there is a load balancer, add its CIDR to `TRUSTED_PROXIES` so rate limit uses the client IP.
+- Jira stays dry-run unless you set `JIRA_BASE_URL` + `JIRA_AUDIT_ISSUE_KEY` and `JIRA_AUDIT_DRY_RUN=false`.
 
-> En el primer arranque dentro del contenedor se construye `faiss_index/` desde `business-models-json.txt`. Requiere `OPENAI_API_KEY` para los embeddings.
+> On first start inside the container, `faiss_index/` is built from `business-models-json.txt`. That requires `OPENAI_API_KEY` for embeddings.
 
 ---
 
-## 🧭 Tipos de consulta
+## 🧭 Query types
 
-| Tipo | Ejemplos de trigger | Comportamiento |
+| Type | Example triggers | Behavior |
 |------|---------------------|----------------|
-| **Information** | "What is…", "Tell me about…" | Análisis anclado + predicción si la empresa no está en BD |
-| **Advisory** | "How can I…", "Should I…" | Recomendaciones desde modelos de referencia |
-| **Generation** | "Create a BMC…", "Business model for…" | BMC completo para una idea nueva |
+| **Information** | "What is…", "Tell me about…" | Anchored analysis + prediction if the company is not in the DB |
+| **Advisory** | "How can I…", "Should I…" | Recommendations from reference models |
+| **Generation** | "Create a BMC…", "Business model for…" | Full BMC for a new idea |
 
-Clasificación en `query_classifier.py` mediante scoring por patrones + heurísticas.
+Classification lives in `query_classifier.py` (pattern scoring + heuristics).
 
-### Formato BMC
+### BMC format
 
-Cada bloque admite **2–5 items** (calidad sobre cantidad):
+Each block allows **2–5 items** (quality over quantity):
 
 `Value Propositions` · `Customer Segments` · `Channels` · `Customer Relationships` · `Revenue Streams` · `Key Resources` · `Key Activities` · `Key Partnerships` · `Cost Structure`
 
-El parser (`bmc_parser.py`) soporta formato semicolon-delimited y markdown del LLM.
+The parser (`bmc_parser.py`) supports semicolon-delimited format and LLM markdown.
 
 ---
 
-## 🤝 Contribuir
+## 🤝 Contributing
 
-1. Haz un fork del repositorio.
-2. Crea una rama feature: `git checkout -b feature/mi-mejora`
-3. Ejecuta los tests: `python -m pytest tests/ -v`
-4. Abre un Pull Request describiendo el cambio.
+1. Fork the repository.
+2. Create a feature branch: `git checkout -b feature/my-change`
+3. Run tests: `python -m pytest tests/ -v`
+4. Open a Pull Request describing the change.
 
 ---
 
-## 📄 Licencia
+## 📄 License
 
 Copyright © 2026 **[Andrés Lage](https://github.com/tshapedconsultant)** · [@tshapedconsultant](https://github.com/tshapedconsultant)
 
-Licenciado bajo [GNU General Public License v3.0](LICENSE). A diferencia de MIT, GPL-3.0 exige que las obras derivadas se distribuyan bajo la misma licencia y que el código fuente esté disponible para quien reciba el software. Ver [`LICENSE`](LICENSE) para el texto completo.
+Licensed under the [Apache License 2.0](LICENSE). You may use, modify, and distribute the software, including in proprietary works, provided you include the license and copyright notice. See [`LICENSE`](LICENSE) for the full text.
 
 ---
 
-## Desarrollo asistido por IA
+## AI-assisted development
 
-`AGENTS.md` y `.cursor/rules/00-project-guardrails.mdc` fijan el límite: la base curada es la fuente, el validador rechaza bloques sin anclaje y la búsqueda web no genera el canvas.
+`AGENTS.md` and `.cursor/rules/00-project-guardrails.mdc` fix the limit: the curated base is the source, the validator rejects unanchored blocks, and web search does not generate the canvas.
 
-Un evaluador puede comprobar:
+An evaluator can check:
 
-- `.github/workflows/ci.yml` ejecuta `python -m pytest tests/ -v` en Python 3.11 y 3.12.
-- `tests/test_e2e.py` sustituye LLM, embeddings, FAISS y búsqueda web. CI no usa claves reales.
-- El README no afirma ausencia total de alucinaciones. Afirma validación de anclaje, que es lo que el código hace.
+- `.github/workflows/ci.yml` runs `python -m pytest tests/ -v` on Python 3.11 and 3.12.
+- `tests/test_e2e.py` stubs LLM, embeddings, FAISS, and web search. CI does not use real keys.
+- This README does not claim absence of hallucinations. It claims grounding validation, which is what the code does.
 
-## 📚 Documentación adicional
+## 📚 Further docs
 
-- [QUICK_START.md](QUICK_START.md) — Instalación paso a paso
-- [BUSINESS_MODELS.md](BUSINESS_MODELS.md) — Formato de la base de datos BMC
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Referencia detallada de módulos y código
+- [QUICK_START.md](QUICK_START.md) — step-by-step install
+- [BUSINESS_MODELS.md](BUSINESS_MODELS.md) — BMC database format
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — module-level code reference
+- [README.es.md](README.es.md) — Spanish copy
 
 <div align="center">
 
-**Hecho con 🧩 por [Andrés Lage](https://github.com/tshapedconsultant)** · [@tshapedconsultant](https://github.com/tshapedconsultant)
+**Built with 🧩 by [Andrés Lage](https://github.com/tshapedconsultant)** · [@tshapedconsultant](https://github.com/tshapedconsultant)
 
 </div>

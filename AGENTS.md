@@ -12,13 +12,14 @@ No es un sistema certificado contra alucinaciones. Las capas de `bmc_validator.p
 
 | Ruta | Rol |
 | --- | --- |
-| `app.py` | Arranque: servicios, uvicorn, FastAPI y Gradio en `/`. |
+| `app.py` | Arranque: servicios, uvicorn, FastAPI y Gradio en `/` si `ENABLE_GRADIO_UI`. |
 | `api.py` | Rutas REST. |
 | `rag_service.py` | Recuperación y generación. |
 | `bmc_parser.py`, `bmc_validator.py` | Parseo y validación del canvas. |
 | `query_classifier.py` | Clasificación de la consulta antes de elegir el camino. |
 | `prompt_config.py` | Textos de prompt. Un cambio aquí exige un test de la capa que lo consume. |
-| `security.py` | Controles de entrada. |
+| `security.py` | Controles de entrada (REST + Gradio). |
+| `persist_lock.py` | Lock de proceso y fichero para JSONL/FAISS. |
 | `audit_store.py`, `audit_anchor.py`, `evidence_pack.py` | Auditoría y evidencia. |
 | `settings.py`, `api_config.py` | Configuración. Secretos solo por entorno. |
 | `tests/` | pytest. `test_e2e.py` stubbea LLM, embeddings, FAISS y web search. |
@@ -65,3 +66,4 @@ No hay job de lint en CI.
 - Demo de portfolio. Python de CI: 3.11 y 3.12.
 - El índice FAISS se genera en local; no asumas que el clon ya lo trae.
 - Anclas externas en dry-run no son conservación legal.
+- En Cloud Run, SQLite / FAISS / JSONL son disco efímero y no son un almacén durable multi-instancia. Usa `ENABLE_GRADIO_UI=false` y `ALLOW_CANVAS_PERSISTENCE=false` en un despliegue público API-only.

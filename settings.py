@@ -7,8 +7,21 @@ from ipaddress import ip_network
 from typing import List
 
 
+CANVAS_PERSISTENCE_DISABLED = (
+    "Canvas persistence is disabled (ALLOW_CANVAS_PERSISTENCE=false). "
+    "JSONL, FAISS, and SQLite on local disk are not durable on multi-instance Cloud Run."
+)
+
+
 def _env(name: str, default: str = "") -> str:
     return (os.getenv(name) or default).strip()
+
+
+def _env_bool(name: str, default: bool = True) -> bool:
+    raw = os.getenv(name)
+    if raw is None or not str(raw).strip():
+        return default
+    return str(raw).strip().lower() not in {"0", "false", "no", "off"}
 
 
 def data_store() -> str:
@@ -17,6 +30,25 @@ def data_store() -> str:
 
 def api_access_token() -> str:
     return _env("API_ACCESS_TOKEN")
+
+
+def enable_gradio_ui() -> bool:
+    """Local default on. Set false for API-only Cloud Run."""
+    return _env_bool("ENABLE_GRADIO_UI", True)
+
+
+def allow_canvas_persistence() -> bool:
+    """Local default on. Set false for public/multi-instance deploys."""
+    return _env_bool("ALLOW_CANVAS_PERSISTENCE", True)
+
+
+def gradio_username() -> str:
+    return _env("GRADIO_USERNAME", "api") or "api"
+
+
+def gradio_password() -> str:
+    """HTTP Basic password for the Gradio UI. Defaults to API_ACCESS_TOKEN."""
+    return _env("GRADIO_PASSWORD") or api_access_token()
 
 
 def api_rate_limit_per_minute() -> int:

@@ -22,6 +22,8 @@ def isolated_store(tmp_path, monkeypatch):
     monkeypatch.setenv("JIRA_AUDIT_DRY_RUN", "true")
     monkeypatch.setenv("API_ACCESS_TOKEN", "")
     monkeypatch.setenv("API_RATE_LIMIT_PER_MINUTE", "60")
+    monkeypatch.setenv("ENABLE_GRADIO_UI", "true")
+    monkeypatch.setenv("ALLOW_CANVAS_PERSISTENCE", "true")
     audit_store.close_store()
     audit_store.init_store()
     reset_rate_limiter()

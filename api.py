@@ -18,9 +18,10 @@ from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import audit_store
+import settings
 from evidence_pack import pack_from_session
 from rag_service import RAGApplication
-from security import enforce_rate_limit, require_api_token
+from security import enforce_rate_limit, gradio_auth_dependency, require_api_token
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ class SaveCanvasRequest(BaseModel):
     output: Optional[str] = None
 
 
-def create_app(rag_app: RAGApplication, *, mount_ui: bool = True) -> FastAPI:
+def create_app(rag_app: RAGApplication, *, mount_ui: Optional[bool] = None) -> FastAPI:
     app = FastAPI(
         title="RAG BMC",
         description="DB-first Business Model Canvas RAG with evidence export and hash-chained audit.",
@@ -102,6 +103,8 @@ def create_app(rag_app: RAGApplication, *, mount_ui: bool = True) -> FastAPI:
     def save_canvas(session_id: str, request: Request, body: Optional[SaveCanvasRequest] = None) -> dict:
         require_api_token(request)
         enforce_rate_limit(request, "save")
+        if not settings.allow_canvas_persistence():
+            raise HTTPException(status_code=403, detail=settings.CANVAS_PERSISTENCE_DISABLED)
         record = audit_store.get_session(session_id)
         if record is None:
             raise HTTPException(status_code=404, detail="session_not_found")
@@ -141,11 +144,22 @@ def create_app(rag_app: RAGApplication, *, mount_ui: bool = True) -> FastAPI:
             raise HTTPException(status_code=404, detail="session_not_found")
         return audit_store.verify_audit_chain(session_id)
 
-    if mount_ui:
+    want_ui = settings.enable_gradio_ui() if mount_ui is None else bool(mount_ui)
+    if want_ui and not settings.enable_gradio_ui():
+        want_ui = False
+    if want_ui:
         import gradio as gr
 
         from gradio_ui import create_interface
 
         interface = create_interface(rag_app)
-        return gr.mount_gradio_app(app, interface, path="/")
+        mount_kwargs: Dict[str, Any] = {"path": "/"}
+        if settings.api_access_token():
+            mount_kwargs["auth_dependency"] = gradio_auth_dependency
+            mount_kwargs["auth_message"] = (
+                "This UI is gated by API_ACCESS_TOKEN. Send X-API-Key, "
+                "Authorization: Bearer, or HTTP Basic "
+                "(GRADIO_USERNAME / GRADIO_PASSWORD; password defaults to the token)."
+            )
+        return gr.mount_gradio_app(app, interface, **mount_kwargs)
     return app

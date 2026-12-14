@@ -31,6 +31,7 @@ EXPOSE 8080
 ENV PYTHONUNBUFFERED=1
 ENV GRADIO_SERVER_NAME=0.0.0.0
 ENV DATA_STORE=/app/data/ragbmc.sqlite
+# API-only Cloud Run: ENABLE_GRADIO_UI=false ALLOW_CANVAS_PERSISTENCE=false API_ACCESS_TOKEN=...
 
 # Run the application
 CMD ["python", "app.py"]
