@@ -1,4 +1,8 @@
 ﻿langchain>=0.1.0
+# Maintenance mode: the suite warns that langchain-community is no longer
+# the long-term home for integrations. FAISS still imports from it. Move to
+# the standalone FAISS integration when that package is pinned here; this
+# line is not a blocker for the coverage gate.
 langchain-community>=0.0.20
 langchain-openai>=0.1.0
 langchain-core>=0.1.0
