@@ -1,5 +1,17 @@
 """In-process and exclusive file locks for JSONL / FAISS canvas writes.
 
+The lock serializes writers. It is not a transaction and not a distributed lock:
+
+- Each process holds its own in-memory FAISS index.
+- A process can wait on the lock, then save an index built from a stale copy.
+- JSONL and FAISS are not one atomic transaction (FAISS save can succeed and
+  the JSONL write can still fail).
+- Tests cover threads sharing one instance and file exclusion, not two
+  processes with independent FAISS indexes.
+- Public/multi-instance Cloud Run must set ALLOW_CANVAS_PERSISTENCE=false.
+- That flag blocks canvas save to JSONL/FAISS (403). Queries still write
+  sessions and audit events to SQLite. It does not disable all disk writes.
+
 SPDX-License-Identifier: Apache-2.0
 """
 

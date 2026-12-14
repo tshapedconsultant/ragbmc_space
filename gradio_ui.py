@@ -18,9 +18,9 @@ Estado por sesión (gr.State):
     y causaría que el Usuario B sobrescriba el canvas del Usuario A.
 
 Indicadores del canvas (post-validación semántica):
-    ✅  Grounded en contexto BD (similitud ≥ 0.55)
+    ✅  Grounded en contexto BD (similitud ≥ 0.48)
     🌐  Re-verificado via web search (verify_claim)
-    🔶  Inferido (similitud 0.35–0.55)
+    🔶  Inferido (similitud 0.32–0.48)
     ⚠️  Sin fuente verificable — revisar antes de guardar
     ❓  Estado desconocido
 

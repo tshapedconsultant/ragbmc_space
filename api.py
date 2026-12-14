@@ -52,7 +52,11 @@ class SaveCanvasRequest(BaseModel):
 def create_app(rag_app: RAGApplication, *, mount_ui: Optional[bool] = None) -> FastAPI:
     app = FastAPI(
         title="RAG BMC",
-        description="DB-first Business Model Canvas RAG with evidence export and hash-chained audit.",
+        description=(
+            "DB-first Business Model Canvas RAG with an integrity-checkable "
+            "evidence pack (canonical JSON + SHA-256, not a digital signature) "
+            "and a hash-chained audit log."
+        ),
         version="1.1.0",
     )
     app.state.rag_app = rag_app
@@ -118,7 +122,15 @@ def create_app(rag_app: RAGApplication, *, mount_ui: Optional[bool] = None) -> F
         message, success = rag_app.validate_and_save_model(model, session_id=session_id)
         return {"session_id": session_id, "saved": success, "message": message}
 
-    @app.get("/export-evidence/{session_id}")
+    @app.get(
+        "/export-evidence/{session_id}",
+        summary="Integrity-checkable evidence pack",
+        description=(
+            "Canonical JSON plus SHA-256 of the session. The hash is an "
+            "integrity check of later edits. It is not a digital signature "
+            "and this API does not use a signing key."
+        ),
+    )
     def export_evidence(session_id: str, request: Request) -> dict:
         require_api_token(request)
         enforce_rate_limit(request, "export")

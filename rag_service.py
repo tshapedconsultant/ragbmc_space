@@ -999,6 +999,9 @@ class RAGApplication:
 
         model_instruction = model_data.get("instruction", "")
         file_path = file_path or self.data_path
+        # The lock excludes other writers. It does not reload another process's
+        # in-memory FAISS index, and the FAISS save inside
+        # _add_model_to_vector_store is not one transaction with the JSONL append.
         with canvas_persist_lock():
             with ExclusiveFileLock(file_path):
                 return self._save_model_to_json_locked(model_data, file_path, model_instruction)

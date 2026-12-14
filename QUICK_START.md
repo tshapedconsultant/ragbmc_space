@@ -50,7 +50,7 @@ cp .env.example .env
 
 Edit `.env` and replace placeholder keys with your actual API keys.
 
-For a **public** deploy, set `API_ACCESS_TOKEN` and (optionally) `API_RATE_LIMIT_PER_MINUTE`. Leave the token empty for local demo — REST stays open. If the token is set, Gradio is also gated (same token or HTTP Basic). For API-only Cloud Run set `ENABLE_GRADIO_UI=false` and `ALLOW_CANVAS_PERSISTENCE=false`: container disk is ephemeral and JSONL/FAISS/SQLite are not multi-instance stores.
+For a **public** deploy, set `API_ACCESS_TOKEN` and (optionally) `API_RATE_LIMIT_PER_MINUTE`. Leave the token empty for local demo — REST stays open. If the token is set, Gradio is also gated (same token or HTTP Basic). For API-only Cloud Run set `ENABLE_GRADIO_UI=false` and `ALLOW_CANVAS_PERSISTENCE=false`: container disk is ephemeral and JSONL/FAISS/SQLite are not multi-instance stores. `ALLOW_CANVAS_PERSISTENCE=false` blocks canvas save to JSONL/FAISS (403). Queries still write sessions and audit events to SQLite. The JSONL/FAISS lock is not an atomic transaction, and each process keeps its own in-memory FAISS index.
 
 ### Step 5: Run the Application
 
@@ -134,7 +134,7 @@ No API keys needed: e2e stubs LLM / embeddings / FAISS / web search. Tests use a
 | `API_ACCESS_TOKEN` | Public deploys | — | Gates REST and Gradio when the UI is enabled |
 | `ENABLE_GRADIO_UI` | No | `true` | Set `false` for API-only Cloud Run |
 | `GRADIO_USERNAME` / `GRADIO_PASSWORD` | If UI + token | `api` / token | HTTP Basic for Gradio; password defaults to `API_ACCESS_TOKEN` |
-| `ALLOW_CANVAS_PERSISTENCE` | No | `true` | Set `false` on public/multi-instance hosts; `/save-canvas` then returns 403 |
+| `ALLOW_CANVAS_PERSISTENCE` | No | `true` | `false` on public/multi-instance hosts blocks canvas save to JSONL/FAISS (403). Queries still write sessions and audit events to SQLite |
 | `API_RATE_LIMIT_PER_MINUTE` | No | `60` | REST + Gradio search/save cap per IP / key |
 | `TRUSTED_PROXIES` | Behind LB | — | CIDR list so `X-Forwarded-For` is trusted |
 | `DATA_STORE` | No | `data/ragbmc.sqlite` | Sessions + hash-chained audit log (local file, not multi-instance) |

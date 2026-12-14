@@ -41,9 +41,9 @@ No hay job de lint en CI.
 ## Reglas de diseño
 
 - Inspecciona el módulo y el test que cubre ese camino antes de editar.
-- El clasificador y el validador deciden el camino y el rechazo. El LLM no autoriza un bloque sin anclaje.
+- El clasificador decide el camino de la consulta. El validador marca e identifica ítems con evidencia de anclaje insuficiente; el LLM no autoriza ese anclaje.
 - No conviertas la búsqueda web en la fuente del canvas.
-- No afirmes "sin alucinaciones" en el README. La formulación válida es la del código: validación de anclaje y rechazo de bloques sin fuente.
+- No afirmes "sin alucinaciones" en el README. La formulación válida es la del código: el validador marca e identifica ítems con evidencia de anclaje insuficiente, permitiendo revisarlos antes de la aprobación y la persistencia.
 - Un cambio de prompt, de herramienta o de routing lleva un test que fije el comportamiento nuevo.
 - No borres stubs de `test_e2e.py` para "probar de verdad" contra la red en CI.
 
@@ -57,7 +57,7 @@ No hay job de lint en CI.
 ## Validación antes de aceptar código generado
 
 1. `python -m pytest tests/ -v` pasa sin red de proveedor.
-2. Un canvas de prueba sin fuente en la base sigue siendo rechazado por el validador.
+2. Un canvas de prueba sin fuente en la base sigue siendo marcado por el validador (ítems con evidencia insuficiente). El marcado no garantiza que desaparezcan de la respuesta ni bloquea un guardado aprobado por el usuario.
 3. El README y `docs/ARCHITECTURE.md` no prometen una garantía que el test no cubre.
 4. El hash de evidencia se calcula como ya hace `evidence_pack.py`. No se edita a mano.
 
@@ -67,3 +67,5 @@ No hay job de lint en CI.
 - El índice FAISS se genera en local; no asumas que el clon ya lo trae.
 - Anclas externas en dry-run no son conservación legal.
 - En Cloud Run, SQLite / FAISS / JSONL son disco efímero y no son un almacén durable multi-instancia. Usa `ENABLE_GRADIO_UI=false` y `ALLOW_CANVAS_PERSISTENCE=false` en un despliegue público API-only.
+- El lock de `persist_lock.py` no es una transacción. Cada proceso tiene su propio índice FAISS en memoria; puede esperar el lock y guardar una copia obsoleta. FAISS y JSONL no se escriben de forma atómica. Los tests cubren hilos de una instancia y la exclusión del fichero, no dos procesos con índices independientes.
+- `ALLOW_CANVAS_PERSISTENCE=false` bloquea el guardado del canvas en JSONL/FAISS (403). Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite. No desactiva todas las escrituras a disco.

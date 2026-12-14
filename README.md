@@ -18,11 +18,11 @@
 
 ---
 
-A **RAG (Retrieval-Augmented Generation)** system that answers questions about business models, generates new **Business Model Canvas (BMC)** drafts from the most similar curated models, and **rejects canvas blocks that have no verifiable anchor in that base**.
+A **RAG (Retrieval-Augmented Generation)** system that answers questions about business models, generates new **Business Model Canvas (BMC)** drafts from the most similar curated models, and **flags and identifies items with insufficient grounding evidence, enabling review before approval and persistence**.
 
 > 🎯 **DB-first:** generation is always anchored in the knowledge base (**34 BMC models** + **FAISS**). Web search is a **safety net** for unanchored items and company-existence checks — never the primary generation source.
 >
-> This README does **not** claim the system is free of hallucinations. It claims grounding validation and rejection of unanchored blocks, which is what the code does.
+> This README does **not** claim the system is free of hallucinations. It claims grounding validation that flags and identifies items with insufficient grounding evidence, enabling review before approval and persistence.
 
 Spanish copy: [README.es.md](README.es.md).
 
@@ -61,7 +61,7 @@ Spanish copy: [README.es.md](README.es.md).
 | 🎨 **Interactive canvas** | 9 editable BMC blocks with ✅ 🌐 🔶 ⚠️ ❓ markers and a dynamic header |
 | 👥 **Per-session state** | `gr.State()` in the browser + `session_id` persisted in SQLite |
 | 💾 **Anti-duplicate persistence** | Saves approved models to JSONL + FAISS; rejects duplicate `instruction` |
-| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — grounding score + sources + SHA-256 |
+| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — integrity-checkable pack (grounding score + sources + SHA-256). The hash checks integrity; it is not a digital signature |
 | 🔗 **Hash-chained audit log** | SQLite (`audit_events`) with SHA-256 + Jira (dry-run) / Rekor / S3 anchors |
 | 🛡️ **Rate limit + API key** | REST and Gradio: `X-API-Key` / Bearer if `API_ACCESS_TOKEN` is set; cap per IP/key |
 
@@ -123,7 +123,7 @@ Create a BMC for an AI fitness coach    → creative BMC (generation)
                    │  (RAG logic)   │
                    └───────┬────────┘
                            ├── audit_store.py / audit_anchor.py  (SQLite + Jira/Rekor/S3)
-                           ├── evidence_pack.py                  (JSON + SHA-256)
+                           ├── evidence_pack.py                  (integrity-checkable JSON + SHA-256)
                            ├── security.py / settings.py         (token, rate limit, env)
                            ├── persist_lock.py                   (JSONL/FAISS write lock)
                            ├── api_config.py                     (DeepSeek + OpenAI)
@@ -132,7 +132,7 @@ Create a BMC for an AI fitness coach    → creative BMC (generation)
                            ├── query_classifier.py               (information/advisory/generation)
                            ├── web_search_service.py             (verify_claim + company)
                            ├── bmc_parser.py                     (parse/normalize)
-                           └── bmc_validator.py                  (grounding + unanchored-item reject)
+                           └── bmc_validator.py                  (flags items with weak grounding)
 ```
 
 ### DB-first principle
@@ -150,7 +150,7 @@ Create a BMC for an AI fitness coach    → creative BMC (generation)
 | **Entry** | `app.py` | Boot: services + uvicorn + FastAPI + optional Gradio |
 | **API** | `api.py` | `/search_and_answer`, `/save-canvas`, `/export-evidence`, `/audit`, `/health` |
 | **Audit** | `audit_store.py` + `audit_anchor.py` | SQLite sessions, hash-chain, Jira/Rekor/S3 anchors |
-| **Evidence** | `evidence_pack.py` | Canonical JSON + SHA-256 of the session |
+| **Evidence** | `evidence_pack.py` | Integrity-checkable pack: canonical JSON + SHA-256 |
 | **Security** | `security.py` + `settings.py` | API key, Gradio gate, rate limit, env |
 | **UI** | `gradio_ui.py` | Gradio components, handlers, `gr.State()` |
 | **Application** | `RAGApplication` | Orchestration: search → LLM → validation → SQLite |
@@ -172,7 +172,7 @@ ragbmc_space/
 ├── api.py                    # REST: search, evidence export, canvas save, audit
 ├── audit_store.py            # SQLite sessions + hash-chain
 ├── audit_anchor.py           # External Jira / Rekor / S3 anchors
-├── evidence_pack.py          # Evidence JSON + SHA-256
+├── evidence_pack.py          # Integrity-checkable evidence pack (JSON + SHA-256)
 ├── security.py               # Rate limit per IP/API key + REST/Gradio token
 ├── settings.py               # Environment variables
 ├── persist_lock.py           # Thread + file lock for JSONL/FAISS writes
@@ -336,7 +336,7 @@ python app.py              # builds faiss_index/ on first start
 | `ENABLE_GRADIO_UI` | No | `true` | Set `false` for API-only Cloud Run (`/` is then 404) |
 | `GRADIO_USERNAME` | If UI + token | `api` | HTTP Basic user for Gradio |
 | `GRADIO_PASSWORD` | If UI + token | token | HTTP Basic password; defaults to `API_ACCESS_TOKEN` |
-| `ALLOW_CANVAS_PERSISTENCE` | No | `true` | Set `false` on public/multi-instance hosts; `/save-canvas` returns 403 |
+| `ALLOW_CANVAS_PERSISTENCE` | No | `true` | `false` on public/multi-instance hosts blocks canvas save to JSONL/FAISS (403). Queries still write sessions and audit events to SQLite |
 | `API_RATE_LIMIT_PER_MINUTE` | No | `60` | Cap per IP (and per API key if sent). REST and Gradio search/save |
 | `TRUSTED_PROXIES` | No | — | Comma-separated CIDRs; only then is `X-Forwarded-For` trusted (e.g. Cloud Run) |
 | `DATA_STORE` | No | `data/ragbmc.sqlite` | SQLite sessions + hash-chain. `:memory:` in tests |
@@ -349,6 +349,17 @@ Optional anchors (see [`.env.example`](.env.example)): `JIRA_AUDIT_DRY_RUN`, `JI
 > 🌐 **Safe bind by default:** locally the server listens on `127.0.0.1` only. In containers, `Dockerfile` sets `GRADIO_SERVER_NAME=0.0.0.0` so Docker / Cloud Run can route traffic.
 
 If both keys are present, the app prefers **DeepSeek + OpenAI Embeddings**. If only `OPENAI_API_KEY` is set, it uses **gpt-5-mini** as the LLM and **text-embedding-3-small** for embeddings (`api_config.py`).
+
+### Canvas persistence lock
+
+`persist_lock.py` serializes JSONL and FAISS canvas writes with an in-process lock plus an exclusive lock file. The lock is not a transaction, and it does not make those two stores consistent across processes:
+
+- Each process holds its own in-memory FAISS index.
+- A process can wait on the lock, then save an index built from a stale in-memory copy.
+- JSONL and FAISS are not one atomic transaction. The FAISS save can succeed and the JSONL write can still fail.
+- Tests cover threads that share one application instance, and exclusion on the lock file. They do not cover two processes with independent FAISS indexes.
+- A public or multi-instance Cloud Run deploy must set `ALLOW_CANVAS_PERSISTENCE=false`.
+- `ALLOW_CANVAS_PERSISTENCE=false` blocks canvas save to JSONL/FAISS (`/save-canvas` returns 403). Queries still write sessions and audit events to SQLite. The flag does not disable all disk writes.
 
 ---
 
@@ -390,7 +401,7 @@ The Gradio UI stays at `/` when `ENABLE_GRADIO_UI` is true. FastAPI exposes the 
 |--------|------|------|----------|
 | `POST` | `/search_and_answer` | Yes | Query → answer + `session_id` + grounding + canvas |
 | `POST` | `/save-canvas/{session_id}` | Yes | Persist the canvas; rejects duplicate `instruction`; **403** if `ALLOW_CANVAS_PERSISTENCE=false` |
-| `GET` | `/export-evidence/{session_id}` | Yes | Evidence pack JSON + SHA-256; `evidence.exported` event |
+| `GET` | `/export-evidence/{session_id}` | Yes | Integrity-checkable evidence pack (JSON + SHA-256); `evidence.exported` event |
 | `GET` | `/audit/{session_id}` | Yes | Verify the SHA-256 chain and anchor summary |
 | `GET` | `/health` | No | Liveness: `status`, model count, store mode |
 
@@ -425,7 +436,7 @@ Evidence pack (`evidence_pack.py`):
 }
 ```
 
-`sha256` covers every field except itself (canonical JSON, `sort_keys`). If someone edits the grounding score or the sources, the hash no longer matches.
+`sha256` covers every field except itself (canonical JSON, `sort_keys`). If someone edits the grounding score or the sources, the hash no longer matches. SHA-256 is an integrity check. It is not a digital signature, and this project does not add a signing key.
 
 Per-session audit events (chain `previous_hash` → `event_hash`): `query.answered`, `canvas.saved`, `canvas.duplicate_rejected`, `canvas.save_failed`, `evidence.exported`. The local chain is *tamper-evident*, not WORM; external anchors (Jira dry-run by default, Rekor, or S3) copy the head hash off the SQLite file.
 
@@ -439,7 +450,7 @@ python -m pytest tests/ -q
 
 CI (GitHub Actions) runs the suite on Python 3.11 and 3.12. LLM, embeddings, FAISS, and web search are stubbed in `test_e2e.py`: no API keys required.
 
-**Verified offline count:** **205** tests passed with `python -m pytest tests/ -q` (no network providers).
+**Verified offline count:** **208** tests passed with `python -m pytest tests/ -q` (no network providers).
 
 ### What tests prove without calling OpenAI
 
@@ -464,7 +475,7 @@ CI (GitHub Actions) runs the suite on Python 3.11 and 3.12. LLM, embeddings, FAI
 | Persist lock + `ALLOW_CANVAS_PERSISTENCE=false` → 403 | `test_persistence.py` | No |
 | Canonical SHA-256 of the evidence pack | `test_evidence_pack.py` | No |
 
-A canvas with no source in the base is still rejected by the validator in these tests.
+A canvas item with no source in the base is still flagged by the validator in these tests (`hallucination_count` and tags such as `[NO SOURCE]`). Flagging identifies the item for review. It does not guarantee the item disappears from the answer, and it does not block a user-approved save.
 
 ---
 
@@ -481,8 +492,8 @@ On a **public** deploy:
 
 - Set `API_ACCESS_TOKEN` and `API_RATE_LIMIT_PER_MINUTE` so OpenAI/DeepSeek quota cannot be burned anonymously.
 - Set `ENABLE_GRADIO_UI=false` for API-only (Gradio at `/` is otherwise a quota sink even when REST is gated).
-- Set `ALLOW_CANVAS_PERSISTENCE=false` unless you have a single instance **and** a durable volume. `/save-canvas` then returns 403.
-- **SQLite, FAISS, and `business-models-json.txt` are local files.** They are lost on Cloud Run restart and can corrupt under concurrent writes across instances. They are not a multi-instance durable store. Mount `/app/data` only if you accept single-instance local audit logs.
+- A public or multi-instance Cloud Run deploy must set `ALLOW_CANVAS_PERSISTENCE=false`. `/save-canvas` then returns 403. Queries still write sessions and audit events to SQLite; the flag does not disable all disk writes.
+- **SQLite, FAISS, and `business-models-json.txt` are local files.** They are lost on Cloud Run restart. Each process holds its own in-memory FAISS index, and the write lock does not make JSONL and FAISS one atomic transaction or consistent across processes. They are not a multi-instance durable store. Mount `/app/data` only if you accept single-instance local audit logs.
 - If there is a load balancer, add its CIDR to `TRUSTED_PROXIES` so rate limit uses the client IP.
 - Jira stays dry-run unless you set `JIRA_BASE_URL` + `JIRA_AUDIT_ISSUE_KEY` and `JIRA_AUDIT_DRY_RUN=false`.
 
@@ -529,7 +540,7 @@ Licensed under the [Apache License 2.0](LICENSE). You may use, modify, and distr
 
 ## AI-assisted development
 
-`AGENTS.md` and `.cursor/rules/00-project-guardrails.mdc` fix the limit: the curated base is the source, the validator rejects unanchored blocks, and web search does not generate the canvas.
+`AGENTS.md` and `.cursor/rules/00-project-guardrails.mdc` fix the limit: the curated base is the source, the validator flags and identifies items with insufficient grounding evidence, and web search does not generate the canvas.
 
 An evaluator can check:
 

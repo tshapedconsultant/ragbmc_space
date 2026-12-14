@@ -35,9 +35,9 @@ FastAPI (`create_app`) registra las rutas **antes** de montar Gradio en `/`, as�
 
 `/search_and_answer` llama a `RAGApplication.search_and_answer`, lee el `session_id` que dejó `audit_store.save_query_session` y devuelve grounding, `hallucination_count` (ítems sin anclaje detectados por el validador), `is_reliable` (score ≥ 0.6 y 0 ítems sin anclaje), `reference_models` y el canvas.
 
-`/save-canvas` toma el modelo persistido en SQLite (o `instruction`/`output` del body) y llama a `validate_and_save_model`. 404 si no hay sesión. 403 si `ALLOW_CANVAS_PERSISTENCE=false`.
+`/save-canvas` toma el modelo persistido en SQLite (o `instruction`/`output` del body) y llama a `validate_and_save_model`. 404 si no hay sesión. 403 si `ALLOW_CANVAS_PERSISTENCE=false`: esa variable bloquea el guardado del canvas en JSONL/FAISS. Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite.
 
-`/export-evidence` construye el pack con `pack_from_session` y appende `evidence.exported`.
+`/export-evidence` construye un paquete comprobable por integridad con `pack_from_session` (JSON canónico + SHA-256) y appende `evidence.exported`. El hash no es una firma digital.
 
 `/audit` delega en `audit_store.verify_audit_chain`.
 
@@ -86,7 +86,7 @@ Jira dry-run y la tabla `audit_anchors` **no** son WORM.
 
 ---
 
-## `evidence_pack.py` — Export firmable
+## `evidence_pack.py` — Paquete comprobable por integridad
 
 `build_evidence_pack` / `pack_from_session` producen:
 
@@ -95,7 +95,7 @@ session_id, query, grounding_score, hallucination_count,
 reference_models, timestamp, sha256
 ```
 
-`sha256` = digest del body **sin** el campo `sha256` (JSON `sort_keys`, separators compactos). `verify_evidence_pack` detecta ediciones del score o las fuentes.
+`sha256` = digest SHA-256 del body **sin** el campo `sha256` (JSON `sort_keys`, separators compactos). `verify_evidence_pack` detecta ediciones del score o las fuentes. Es una comprobación de integridad, no una firma digital. El proyecto no añade una clave de firma.
 
 ---
 
@@ -115,7 +115,14 @@ Lectura única de variables (sin secrets en código). Defaults: `DATA_STORE=data
 
 ## `persist_lock.py` — Escritura JSONL/FAISS
 
-`canvas_persist_lock()` (`threading.RLock`) + `ExclusiveFileLock` (msvcrt en Windows, fcntl en POSIX) rodean `save_model_to_json`. En Cloud Run el disco del contenedor es efímero: SQLite, FAISS y el JSONL no son un almacén durable ni seguro entre instancias. `ALLOW_CANVAS_PERSISTENCE=false` hace que `/save-canvas` y el guardado de Gradio no toquen disco (403 / mensaje claro).
+`canvas_persist_lock()` (`threading.RLock`) + `ExclusiveFileLock` (msvcrt en Windows, fcntl en POSIX) rodean `save_model_to_json`. El lock serializa escritores. No es una transacción y no es un lock distribuido:
+
+- Cada proceso mantiene su propio índice FAISS en memoria.
+- Un proceso puede esperar el lock y después guardar un índice construido desde una copia en memoria ya obsoleta.
+- JSONL y FAISS no son una transacción atómica. Dentro de `_add_model_to_vector_store` el `save()` de FAISS ocurre antes del append JSONL: el guardado FAISS puede tener éxito y la escritura JSONL fallar.
+- Los tests cubren hilos que comparten una instancia y la exclusión del fichero de lock. No cubren dos procesos con índices FAISS independientes.
+- Un Cloud Run público o multi-instancia debe usar `ALLOW_CANVAS_PERSISTENCE=false`. El disco del contenedor es efímero: SQLite, FAISS y el JSONL no son un almacén durable multi-instancia.
+- `ALLOW_CANVAS_PERSISTENCE=false` bloquea el guardado del canvas en JSONL/FAISS (403 en `/save-canvas`, mensaje claro en Gradio). Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite. La variable no desactiva todas las escrituras a disco.
 
 ---
 
@@ -210,7 +217,7 @@ Web search (`verify_claim`) solo actúa como red de seguridad en la validación.
 | Método | Uso |
 |--------|-----|
 | `save_model_to_database(bmc_data)` | Guarda modelo explícito desde session de Gradio |
-| `save_model_to_json(model_data)` | Persistencia JSONL + FAISS bajo `threading.RLock` + file lock; no-op si `ALLOW_CANVAS_PERSISTENCE=false` |
+| `save_model_to_json(model_data)` | JSONL + FAISS bajo `threading.RLock` + file lock. No es atómico: FAISS puede guardarse y fallar el JSONL. No-op de canvas si `ALLOW_CANVAS_PERSISTENCE=false` (SQLite de sesión/auditoría sigue activo en las consultas) |
 | `validate_and_save_model(model_data, session_id=…)` | Duplicados + JSONL; eventos `canvas.*` si hay `session_id` |
 
 ---
@@ -278,6 +285,8 @@ Los tests unitarios de grounding usan el default `False`.
 Si embeddings fallan, fallback a keyword overlap en `validate_bmc_output()`.
 
 Un canvas es `is_reliable` cuando grounding ≥ 60 % **y** el validador cuenta 0 ítems sin anclaje (`hallucination_count == 0`). Eso no afirma que el sistema esté libre de alucinaciones.
+
+El validador marca e identifica ítems con evidencia de anclaje insuficiente (banner y `hallucination_count`). Ese marcado permite revisarlos antes de aprobar y persistir. No garantiza que desaparezcan de la respuesta ni bloquea un guardado aprobado por el usuario.
 
 ### Serialización para Gradio / REST
 

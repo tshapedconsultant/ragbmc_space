@@ -18,11 +18,11 @@
 
 ---
 
-Sistema **RAG (Retrieval-Augmented Generation)** que responde preguntas sobre modelos de negocio, genera **Business Model Canvas (BMC)** nuevos a partir de los modelos curados más similares, y **rechaza bloques del canvas que no tengan anclaje verificable en esa base**.
+Sistema **RAG (Retrieval-Augmented Generation)** que responde preguntas sobre modelos de negocio, genera **Business Model Canvas (BMC)** nuevos a partir de los modelos curados más similares, y **marca e identifica ítems con evidencia de anclaje insuficiente, permitiendo revisarlos antes de la aprobación y la persistencia**.
 
 > 🎯 **Filosofía DB-first:** la generación se ancla *siempre* en la base de conocimiento (**34 modelos BMC** + índice **FAISS**). La búsqueda web es solo una **red de seguridad** para verificar ítems sin fuente y comprobar la existencia de empresas — nunca la fuente primaria de generación.
 >
-> Este README **no** afirma que el sistema esté libre de alucinaciones. Afirma validación de anclaje y rechazo de bloques sin fuente, que es lo que hace el código.
+> Este README **no** afirma que el sistema esté libre de alucinaciones. Afirma que el validador marca e identifica ítems con evidencia de anclaje insuficiente, permitiendo revisarlos antes de la aprobación y la persistencia.
 
 English README: [README.md](README.md).
 
@@ -61,7 +61,7 @@ English README: [README.md](README.md).
 | 🎨 **Canvas interactivo** | 9 bloques BMC editables con indicadores ✅ 🌐 🔶 ⚠️ ❓ y cabecera dinámica |
 | 👥 **Estado por sesión** | `gr.State()` en el navegador + `session_id` persistido en SQLite |
 | 💾 **Persistencia anti-duplicados** | Guarda modelos aprobados en JSONL + FAISS; rechaza `instruction` duplicada |
-| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — grounding score + fuentes + SHA-256 |
+| 📦 **Evidence pack** | `GET /export-evidence/{session_id}` — paquete comprobable por integridad (grounding + fuentes + SHA-256). El hash comprueba integridad; no es una firma digital |
 | 🔗 **Audit log hash-chained** | SQLite (`audit_events`) con SHA-256 + anclas Jira (dry-run) / Rekor / S3 |
 | 🛡️ **Rate limit + API key** | REST y Gradio: `X-API-Key` / Bearer si `API_ACCESS_TOKEN` está definida; tope por IP/key |
 
@@ -108,7 +108,8 @@ Ver el diagrama y las tablas en [README.md](README.md#-architecture). Resumen:
 
 - `app.py` arranca FastAPI y, si `ENABLE_GRADIO_UI` es true, monta Gradio en `/`.
 - Generación DB-first: solo `business-models-json.txt` + FAISS. La web no es fuente del canvas.
-- `bmc_validator.py` rechaza ítems sin anclaje. `persist_lock.py` serializa escrituras JSONL/FAISS.
+- `bmc_validator.py` marca e identifica ítems con evidencia de anclaje insuficiente. Ese marcado permite revisarlos; no garantiza que desaparezcan de la respuesta ni bloquea un guardado aprobado por el usuario.
+- `persist_lock.py` serializa escrituras JSONL/FAISS. No es una transacción atómica ni consistencia entre procesos con índices FAISS independientes.
 
 ---
 
@@ -166,10 +167,21 @@ Guía: [QUICK_START.md](QUICK_START.md).
 | `DEEPSEEK_API_KEY` | — | LLM principal si está presente |
 | `API_ACCESS_TOKEN` | vacío | Si está definida, REST **y Gradio** exigen token o HTTP Basic |
 | `ENABLE_GRADIO_UI` | `true` | `false` para Cloud Run solo-API |
-| `ALLOW_CANVAS_PERSISTENCE` | `true` | `false` en público/multi-instancia; `/save-canvas` → 403 |
+| `ALLOW_CANVAS_PERSISTENCE` | `true` | En público/multi-instancia, `false` bloquea el guardado del canvas en JSONL/FAISS (403). Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite |
 | `API_RATE_LIMIT_PER_MINUTE` | `60` | REST y búsquedas/guardado Gradio |
 
 Plantilla completa: [`.env.example`](.env.example).
+
+### El lock de persistencia no es una transacción
+
+`persist_lock.py` serializa las escrituras de canvas en JSONL y FAISS con un lock de proceso y un fichero de exclusión. El lock no es una transacción y no hace consistentes esos dos almacenes entre procesos:
+
+- Cada proceso mantiene su propio índice FAISS en memoria.
+- Un proceso puede esperar el lock y después guardar un índice construido desde una copia en memoria ya obsoleta.
+- JSONL y FAISS no son una transacción atómica. El guardado de FAISS puede tener éxito y la escritura JSONL fallar.
+- Los tests cubren hilos que comparten una instancia y la exclusión del fichero de lock. No cubren dos procesos con índices FAISS independientes.
+- Un Cloud Run público o multi-instancia debe usar `ALLOW_CANVAS_PERSISTENCE=false`.
+- `ALLOW_CANVAS_PERSISTENCE=false` bloquea el guardado del canvas en JSONL/FAISS (`/save-canvas` devuelve 403). Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite. La variable no desactiva todas las escrituras a disco.
 
 ---
 
@@ -187,7 +199,9 @@ UI en `http://127.0.0.1:8080` si Gradio está habilitado. REST en el mismo puert
 
 Si `API_ACCESS_TOKEN` está vacía, REST queda abierto (demo local). Si está definida, todo salvo `/health` exige `X-API-Key` / Bearer. Con token **y** UI activa, Gradio no es anónimo. `ENABLE_GRADIO_UI=false` para API-only.
 
-`POST /save-canvas/{session_id}` → **403** si `ALLOW_CANVAS_PERSISTENCE=false`.
+`POST /save-canvas/{session_id}` → **403** si `ALLOW_CANVAS_PERSISTENCE=false` (no escribe JSONL/FAISS). Las consultas siguen escribiendo sesiones y auditoría en SQLite.
+
+`GET /export-evidence/{session_id}` devuelve un paquete de evidencia comprobable por integridad (JSON canónico + SHA-256). El hash detecta ediciones; no es una firma digital y el proyecto no añade una clave de firma.
 
 ---
 
@@ -199,7 +213,7 @@ python -m pytest tests/ -q
 
 CI: Python 3.11 y 3.12. LLM, embeddings, FAISS y web search van stubbeados: no hacen falta API keys.
 
-**Conteo verificado offline:** **205** tests con `python -m pytest tests/ -q` (sin proveedores de red).
+**Conteo verificado offline:** **208** tests con `python -m pytest tests/ -q` (sin proveedores de red).
 
 La tabla de qué prueba cada archivo sin llamar a OpenAI está en [README.md](README.md#-tests).
 
@@ -216,8 +230,8 @@ En un despliegue público:
 
 - `API_ACCESS_TOKEN` + `API_RATE_LIMIT_PER_MINUTE`.
 - `ENABLE_GRADIO_UI=false` para no dejar la UI abierta quemando cuota.
-- `ALLOW_CANVAS_PERSISTENCE=false` salvo instancia única con volumen durable.
-- **SQLite, FAISS y el JSONL son ficheros locales.** Se pierden al reiniciar Cloud Run y se pueden corromper con escrituras concurrentes entre instancias. No son un almacén durable multi-instancia.
+- Un Cloud Run público o multi-instancia debe usar `ALLOW_CANVAS_PERSISTENCE=false`. `/save-canvas` devuelve 403. Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite; la variable no desactiva todas las escrituras a disco.
+- **SQLite, FAISS y el JSONL son ficheros locales.** Se pierden al reiniciar Cloud Run. Cada proceso tiene su propio índice FAISS en memoria, y el lock no convierte JSONL y FAISS en una transacción atómica ni los hace consistentes entre procesos. No son un almacén durable multi-instancia.
 
 ---
 
@@ -250,9 +264,9 @@ Licenciado bajo [Apache License 2.0](LICENSE). Ver [`LICENSE`](LICENSE) para el 
 
 ## Desarrollo asistido por IA
 
-`AGENTS.md` y `.cursor/rules/00-project-guardrails.mdc` fijan el límite: la base curada es la fuente, el validador rechaza bloques sin anclaje y la búsqueda web no genera el canvas.
+`AGENTS.md` y `.cursor/rules/00-project-guardrails.mdc` fijan el límite: la base curada es la fuente, el validador marca e identifica ítems con evidencia de anclaje insuficiente, y la búsqueda web no genera el canvas.
 
-Este README no afirma ausencia total de alucinaciones. Afirma validación de anclaje, que es lo que el código hace.
+Este README no afirma ausencia total de alucinaciones. Afirma que el validador marca esos ítems para revisarlos antes de aprobarlos y persistirlos.
 
 ## 📚 Documentación adicional
 
