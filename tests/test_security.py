@@ -97,6 +97,33 @@ def test_gradio_rate_limit_shares_rest_buckets(isolated_store, monkeypatch):
     assert exc.value.status_code == 429
 
 
+def test_gradio_rate_limit_allows_a_request_under_the_limit(isolated_store, monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT_PER_MINUTE", "2")
+    reset_rate_limiter()
+    enforce_gradio_rate_limit(_Request("203.0.113.9"), "search")
+
+
+class _InnerRequest:
+    """Stand-in for a wrapper whose nested request is not a Starlette request."""
+
+
+class _OuterRequest:
+    def __init__(self, host, headers):
+        self.request = _InnerRequest()
+        self.client = type("Client", (), {"host": host})()
+        self.headers = headers
+
+
+def test_gradio_rate_limit_falls_back_when_inner_request_has_no_headers(isolated_store, monkeypatch):
+    monkeypatch.setenv("API_RATE_LIMIT_PER_MINUTE", "1")
+    reset_rate_limiter()
+    request = _OuterRequest("198.51.100.20", {"x-api-key": "secret-token"})
+    enforce_gradio_rate_limit(request, "search")
+    with pytest.raises(HTTPException) as exc:
+        enforce_gradio_rate_limit(request, "search")
+    assert exc.value.status_code == 429
+
+
 def test_expired_rate_hits_are_dropped(monkeypatch):
     monkeypatch.setenv("API_RATE_LIMIT_PER_MINUTE", "1")
     reset_rate_limiter()

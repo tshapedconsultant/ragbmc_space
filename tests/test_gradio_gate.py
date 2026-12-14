@@ -51,3 +51,12 @@ def test_gradio_auth_dependency_accepts_token_and_basic(isolated_store, monkeypa
     assert gradio_auth_dependency(_Req({"Authorization": f"Basic {basic}"})) == "api"
     monkeypatch.setenv("API_ACCESS_TOKEN", "")
     assert gradio_auth_dependency(_Req({})) == "anonymous"
+
+
+def test_gradio_auth_rejects_bad_basic_and_wrong_password(monkeypatch):
+    monkeypatch.setenv("API_ACCESS_TOKEN", "secret-token")
+    assert gradio_auth_dependency(_Req({"Authorization": "Basic abc"})) is None
+    not_utf8 = base64.b64encode(b"\xff\xfe").decode("ascii")
+    assert gradio_auth_dependency(_Req({"Authorization": f"Basic {not_utf8}"})) is None
+    wrong = base64.b64encode(b"api:nope").decode("ascii")
+    assert gradio_auth_dependency(_Req({"Authorization": f"Basic {wrong}"})) is None
