@@ -49,3 +49,39 @@ def test_evidence_pack_hash_covers_grounding_and_sources(isolated_store):
 
     pack["grounding_score"] = 0.1
     assert verify_evidence_pack(pack) is False
+
+
+def test_memory_store_mode(monkeypatch):
+    monkeypatch.setenv("DATA_STORE", ":memory:")
+    audit_store.close_store()
+    try:
+        assert audit_store.init_store() == "memory"
+    finally:
+        audit_store.close_store()
+
+
+def test_unknown_session_is_rejected(isolated_store):
+    assert audit_store.get_session("") is None
+    assert audit_store.get_session("missing") is None
+    try:
+        audit_store.append_session_event("missing", "note", {})
+    except KeyError as exc:
+        assert "missing" in str(exc)
+    else:
+        raise AssertionError("append should reject an unknown session")
+
+
+def test_anchor_dispatch_failure_does_not_drop_the_session(isolated_store, monkeypatch):
+    def _boom(session_id):
+        raise RuntimeError(f"sink down for {session_id}")
+
+    monkeypatch.setattr("audit_anchor.dispatch_pending_anchors", _boom)
+    session_id = audit_store.save_query_session(
+        query="What is the canvas?",
+        answer="Nine blocks.",
+        session={},
+        reference_models=[],
+        grounding_score=0.5,
+        hallucination_count=0,
+    )
+    assert audit_store.get_session(session_id)["query"].startswith("What")

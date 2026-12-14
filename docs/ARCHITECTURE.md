@@ -9,15 +9,15 @@ Documento técnico complementario al [README](../README.md). Describe cada módu
 ```python
 RAGService()          # Singleton: LLM + FAISS + modelos BMC
 RAGApplication(svc)   # Orquestador de consultas
-create_app(rag_app)   # FastAPI + Gradio en "/"
+create_app(rag_app)   # FastAPI; Gradio en "/" si ENABLE_GRADIO_UI
 uvicorn.run(app)      # Host/puerto vía GRADIO_SERVER_NAME + PORT
 ```
 
 No contiene lógica de negocio. Solo cableado.
 
-`build_app(mount_ui=True)` es el factory que usan `main()` y los tests (`mount_ui=False` evita levantar Gradio).
+`build_app(mount_ui=None)` respeta `ENABLE_GRADIO_UI` (default true). Los tests pasan `mount_ui=False` o `ENABLE_GRADIO_UI=false` para no levantar Gradio. Si `API_ACCESS_TOKEN` está definida y la UI está activa, `auth_dependency` exige el mismo token (o HTTP Basic).
 
-Env vars de arranque: `PORT`, `GRADIO_SERVER_NAME`, `API_ACCESS_TOKEN`, `API_RATE_LIMIT_PER_MINUTE`, `TRUSTED_PROXIES`, `DATA_STORE`, `AUDIT_ANCHOR_SINKS`.
+Env vars de arranque: `PORT`, `GRADIO_SERVER_NAME`, `ENABLE_GRADIO_UI`, `API_ACCESS_TOKEN`, `API_RATE_LIMIT_PER_MINUTE`, `TRUSTED_PROXIES`, `ALLOW_CANVAS_PERSISTENCE`, `DATA_STORE`, `AUDIT_ANCHOR_SINKS`.
 
 ---
 
@@ -33,11 +33,11 @@ FastAPI (`create_app`) registra las rutas **antes** de montar Gradio en `/`, as�
 | `GET` | `/audit/{session_id}` | sí | `audit` |
 | `GET` | `/health` | no | — |
 
-`/search_and_answer` llama a `RAGApplication.search_and_answer`, lee el `session_id` que dejó `audit_store.save_query_session` y devuelve grounding, alucinaciones, `is_reliable` (score ≥ 0.6 y 0 alucinaciones), `reference_models` y el canvas.
+`/search_and_answer` llama a `RAGApplication.search_and_answer`, lee el `session_id` que dejó `audit_store.save_query_session` y devuelve grounding, `hallucination_count` (ítems sin anclaje detectados por el validador), `is_reliable` (score ≥ 0.6 y 0 ítems sin anclaje), `reference_models` y el canvas.
 
-`/save-canvas` toma el modelo persistido en SQLite (o `instruction`/`output` del body) y llama a `validate_and_save_model`. 404 si no hay sesión.
+`/save-canvas` toma el modelo persistido en SQLite (o `instruction`/`output` del body) y llama a `validate_and_save_model`. 404 si no hay sesión. 403 si `ALLOW_CANVAS_PERSISTENCE=false`: esa variable bloquea el guardado del canvas en JSONL/FAISS. Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite.
 
-`/export-evidence` construye el pack con `pack_from_session` y appende `evidence.exported`.
+`/export-evidence` construye un paquete comprobable por integridad con `pack_from_session` (JSON canónico + SHA-256) y appende `evidence.exported`. El hash no es una firma digital.
 
 `/audit` delega en `audit_store.verify_audit_chain`.
 
@@ -86,7 +86,7 @@ Jira dry-run y la tabla `audit_anchors` **no** son WORM.
 
 ---
 
-## `evidence_pack.py` — Export firmable
+## `evidence_pack.py` — Paquete comprobable por integridad
 
 `build_evidence_pack` / `pack_from_session` producen:
 
@@ -95,22 +95,34 @@ session_id, query, grounding_score, hallucination_count,
 reference_models, timestamp, sha256
 ```
 
-`sha256` = digest del body **sin** el campo `sha256` (JSON `sort_keys`, separators compactos). `verify_evidence_pack` detecta ediciones del score o las fuentes.
+`sha256` = digest SHA-256 del body **sin** el campo `sha256` (JSON `sort_keys`, separators compactos). `verify_evidence_pack` detecta ediciones del score o las fuentes. Es una comprobación de integridad, no una firma digital. El proyecto no añade una clave de firma.
 
 ---
 
 ## `security.py` — Auth + rate limit
 
 - `require_api_token`: no-op si `API_ACCESS_TOKEN` está vacía; si no, compara con `X-API-Key` / `X-API-Token` / `Authorization: Bearer` (`secrets.compare_digest`).
+- `gradio_auth_dependency`: misma regla para el mount de Gradio; también acepta HTTP Basic (`GRADIO_USERNAME` / `GRADIO_PASSWORD`, password = token por defecto). `None` → 401.
 - `enforce_rate_limit(request, bucket)`: ventana 60 s, tope `API_RATE_LIMIT_PER_MINUTE`. Clave `bucket:IP` y, si hay token, `:key:<sha256[:16]>`.
+- `enforce_gradio_rate_limit`: mismos buckets que REST para search/save de la UI.
 - `client_ip`: usa `X-Forwarded-For` **solo** si el peer está en `TRUSTED_PROXIES`.
-- Gradio no pasa por `require_api_token`; `gradio_ui` llama `enforce_rate_limit_key("search:<host>")`.
 
 ---
 
 ## `settings.py` — Config por env
 
-Lectura única de variables (sin secrets en código). Defaults: `DATA_STORE=data/ragbmc.sqlite`, rate limit `60`, sinks `jira`, Jira dry-run `true`, Rekor `false`.
+Lectura única de variables (sin secrets en código). Defaults: `DATA_STORE=data/ragbmc.sqlite`, rate limit `60`, sinks `jira`, Jira dry-run `true`, Rekor `false`, `ENABLE_GRADIO_UI=true`, `ALLOW_CANVAS_PERSISTENCE=true`.
+
+## `persist_lock.py` — Escritura JSONL/FAISS
+
+`canvas_persist_lock()` (`threading.RLock`) + `ExclusiveFileLock` (msvcrt en Windows, fcntl en POSIX) rodean `save_model_to_json`. El lock serializa escritores. No es una transacción y no es un lock distribuido:
+
+- Cada proceso mantiene su propio índice FAISS en memoria.
+- Un proceso puede esperar el lock y después guardar un índice construido desde una copia en memoria ya obsoleta.
+- JSONL y FAISS no son una transacción atómica. Dentro de `_add_model_to_vector_store` el `save()` de FAISS ocurre antes del append JSONL: el guardado FAISS puede tener éxito y la escritura JSONL fallar.
+- Los tests cubren hilos que comparten una instancia y la exclusión del fichero de lock. No cubren dos procesos con índices FAISS independientes.
+- Un Cloud Run público o multi-instancia debe usar `ALLOW_CANVAS_PERSISTENCE=false`. El disco del contenedor es efímero: SQLite, FAISS y el JSONL no son un almacén durable multi-instancia.
+- `ALLOW_CANVAS_PERSISTENCE=false` bloquea el guardado del canvas en JSONL/FAISS (403 en `/save-canvas`, mensaje claro en Gradio). Las consultas siguen escribiendo sesiones y eventos de auditoría en SQLite. La variable no desactiva todas las escrituras a disco.
 
 ---
 
@@ -205,7 +217,7 @@ Web search (`verify_claim`) solo actúa como red de seguridad en la validación.
 | Método | Uso |
 |--------|-----|
 | `save_model_to_database(bmc_data)` | Guarda modelo explícito desde session de Gradio |
-| `save_model_to_json(model_data)` | Persistencia JSONL + FAISS (sin estado global) |
+| `save_model_to_json(model_data)` | JSONL + FAISS bajo `threading.RLock` + file lock. No es atómico: FAISS puede guardarse y fallar el JSONL. No-op de canvas si `ALLOW_CANVAS_PERSISTENCE=false` (SQLite de sesión/auditoría sigue activo en las consultas) |
 | `validate_and_save_model(model_data, session_id=…)` | Duplicados + JSONL; eventos `canvas.*` si hay `session_id` |
 
 ---
@@ -272,7 +284,9 @@ Los tests unitarios de grounding usan el default `False`.
 **ConfidenceScorer:** inyectado desde `rag_service._make_semantic_scorer()`.
 Si embeddings fallan, fallback a keyword overlap en `validate_bmc_output()`.
 
-Un canvas es `is_reliable` cuando grounding ≥ 60 % **y** 0 alucinaciones.
+Un canvas es `is_reliable` cuando grounding ≥ 60 % **y** el validador cuenta 0 ítems sin anclaje (`hallucination_count == 0`). Eso no afirma que el sistema esté libre de alucinaciones.
+
+El validador marca e identifica ítems con evidencia de anclaje insuficiente (banner y `hallucination_count`). Ese marcado permite revisarlos antes de aprobar y persistir. No garantiza que desaparezcan de la respuesta ni bloquea un guardado aprobado por el usuario.
 
 ### Serialización para Gradio / REST
 
@@ -386,6 +400,7 @@ Prioridad:
 | Nuevo evento de auditoría | `audit_store.append_session_event` |
 | Nuevo sink de ancla | `audit_anchor.py` + `settings.audit_anchor_sinks` |
 | Auth / rate limit | `security.py` + `settings.py` |
+| Bloquear persistencia de canvas | `ALLOW_CANVAS_PERSISTENCE` + `persist_lock.py` |
 | Nuevo provider LLM | `api_config.py` + `LLMService` |
 
 ---

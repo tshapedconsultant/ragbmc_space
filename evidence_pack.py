@@ -1,4 +1,8 @@
-"""Build a signed-style evidence pack (canonical JSON + SHA-256) for a session."""
+"""Build an integrity-checkable evidence pack (canonical JSON + SHA-256) for a session.
+
+SHA-256 detects later edits of the canonical body. It is an integrity check,
+not a digital signature. This module does not use a signing key.
+"""
 
 from __future__ import annotations
 

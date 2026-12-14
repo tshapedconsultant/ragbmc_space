@@ -18,9 +18,9 @@ Estado por sesión (gr.State):
     y causaría que el Usuario B sobrescriba el canvas del Usuario A.
 
 Indicadores del canvas (post-validación semántica):
-    ✅  Grounded en contexto BD (similitud ≥ 0.55)
+    ✅  Grounded en contexto BD (similitud ≥ 0.48)
     🌐  Re-verificado via web search (verify_claim)
-    🔶  Inferido (similitud 0.35–0.55)
+    🔶  Inferido (similitud 0.32–0.48)
     ⚠️  Sin fuente verificable — revisar antes de guardar
     ❓  Estado desconocido
 
@@ -252,13 +252,10 @@ def create_interface(rag_app: RAGApplication):
         ) -> Tuple[Any, ...]:
             try:
                 from fastapi import HTTPException
-                from security import enforce_rate_limit_key
+                from security import enforce_gradio_rate_limit
 
-                host = "gradio"
                 if request is not None:
-                    client = getattr(request, "client", None)
-                    host = getattr(client, "host", None) or host
-                enforce_rate_limit_key(f"search:{host}")
+                    enforce_gradio_rate_limit(request, "search")
             except HTTPException:
                 header = _format_canvas_header(_company_label_from_session(session))
                 canvas = _canvas_values_from_session(session or {})
@@ -291,9 +288,19 @@ def create_interface(rag_app: RAGApplication):
             cost_structure: str,
             revenue_streams: str,
             session: Dict[str, Any],
+            request: gr.Request = None,
         ) -> Tuple[str, Dict[str, Any]]:
             if not session or not session.get("model"):
                 return "No model available to save. Please search/generate a model first.", session
+
+            try:
+                from fastapi import HTTPException
+                from security import enforce_gradio_rate_limit
+
+                if request is not None:
+                    enforce_gradio_rate_limit(request, "save")
+            except HTTPException:
+                return "Rate limit exceeded. Try again in a minute.", session
 
             try:
                 textbox_values = {

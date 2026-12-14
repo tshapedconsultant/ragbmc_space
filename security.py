@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import secrets
 import threading
@@ -78,6 +79,55 @@ def require_api_token(request: Request) -> None:
         return
     if not tokens_match(provided_api_token(request), expected):
         raise HTTPException(status_code=401, detail="API token required")
+
+
+def _basic_credentials(request: Request) -> tuple[Optional[str], Optional[str]]:
+    raw = (request.headers.get("Authorization") or "").strip()
+    if not raw.lower().startswith("basic "):
+        return None, None
+    try:
+        decoded = base64.b64decode(raw[6:].strip()).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None, None
+    user, _, password = decoded.partition(":")
+    return user, password
+
+
+def gradio_auth_dependency(request: Request) -> Optional[str]:
+    """Gradio mount gate when API_ACCESS_TOKEN is set. None → 401.
+
+    Accepts the same API token headers as REST, or HTTP Basic
+    (GRADIO_USERNAME / GRADIO_PASSWORD, password defaulting to the token).
+    """
+    expected = settings.api_access_token()
+    if not expected:
+        return "anonymous"
+    if tokens_match(provided_api_token(request), expected):
+        return "api"
+    user, password = _basic_credentials(request)
+    if user is None or password is None:
+        return None
+    if tokens_match(user, settings.gradio_username()) and tokens_match(
+        password, settings.gradio_password()
+    ):
+        return user
+    return None
+
+
+def enforce_gradio_rate_limit(request, bucket: str = "search") -> None:
+    """Rate-limit Gradio handlers with the same IP/key buckets as REST."""
+    starlette_req = getattr(request, "request", request)
+    if starlette_req is not None and hasattr(starlette_req, "headers"):
+        enforce_rate_limit(starlette_req, bucket)
+        return
+    host = "unknown"
+    client = getattr(request, "client", None)
+    host = getattr(client, "host", None) or host
+    headers = getattr(request, "headers", {}) or {}
+    token = None
+    if hasattr(headers, "get"):
+        token = headers.get("x-api-key") or headers.get("X-API-Key") or headers.get("x-api-token")
+    enforce_rate_limit_key(f"{bucket}:{host}{_token_bucket_suffix(token)}")
 
 
 def _expire_rate_hits(now: float) -> None:

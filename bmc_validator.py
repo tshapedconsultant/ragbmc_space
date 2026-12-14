@@ -18,9 +18,9 @@ Pipeline de validación (por cada item de cada bloque):
     6. Re-verificación web opcional (verify_claim) para items [NO SOURCE]
 
 Umbrales (GROUNDED / INFERRED / WEB_VERIFY):
-    confidence >= 0.55  → grounded ✅
-    0.35 <= confidence < 0.55  → inferred 🔶
-    confidence < 0.35  → [NO SOURCE] ⚠️ → candidato a verify_claim
+    confidence >= 0.48  → grounded ✅
+    0.32 <= confidence < 0.48  → inferred 🔶
+    confidence < 0.32  → [NO SOURCE] ⚠️ → candidato a verify_claim
     WEB_VERIFY_MIN_SCORE = 0.4  → umbral para aceptar verificación web 🌐
 
 Reporte:

@@ -39,6 +39,9 @@ import re
 import tempfile
 from typing import List, Dict, Tuple, Optional, Callable, Any
 
+import settings
+from persist_lock import ExclusiveFileLock, canvas_persist_lock
+
 import numpy as np
 from dotenv import load_dotenv
 from langchain_community.vectorstores import FAISS
@@ -987,12 +990,25 @@ class RAGApplication:
         self, model_data: Dict[str, str], file_path: Optional[str] = None
     ) -> bool:
         """Persiste un modelo BMC en JSONL y lo añade al vector store."""
+        if not settings.allow_canvas_persistence():
+            logger.warning(settings.CANVAS_PERSISTENCE_DISABLED)
+            return False
         if not model_data:
             logger.warning("No model to save — model_data is empty")
             return False
 
         model_instruction = model_data.get("instruction", "")
         file_path = file_path or self.data_path
+        # The lock excludes other writers. It does not reload another process's
+        # in-memory FAISS index, and the FAISS save inside
+        # _add_model_to_vector_store is not one transaction with the JSONL append.
+        with canvas_persist_lock():
+            with ExclusiveFileLock(file_path):
+                return self._save_model_to_json_locked(model_data, file_path, model_instruction)
+
+    def _save_model_to_json_locked(
+        self, model_data: Dict[str, str], file_path: str, model_instruction: str
+    ) -> bool:
         if any(m.get("instruction") == model_instruction for m in self.rag_service.bmc_models):
             logger.info(f"Model '{model_instruction}' already exists. Skipping save.")
             return False
@@ -1042,6 +1058,8 @@ class RAGApplication:
         file_path: Optional[str] = None,
     ) -> Tuple[str, bool]:
         """Valida duplicados y persiste un modelo BMC recibido explícitamente."""
+        if not settings.allow_canvas_persistence():
+            return settings.CANVAS_PERSISTENCE_DISABLED, False
         if not model_data:
             return "No model available to save. Please retrieve a model first.", False
 

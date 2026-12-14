@@ -380,9 +380,13 @@ def dispatch_pending_anchors(session_id: str) -> None:
                 "verification": {},
                 "error": str(exc),
             }
+        verification = dict(result.get("verification") or {})
+        error = result.get("error")
+        if error and "error" not in verification:
+            verification["error"] = error
         audit_store.update_anchor(
             row["id"],
             status=result.get("status") or "failed",
             external_ref=result.get("external_ref"),
-            verification=result.get("verification") or {},
+            verification=verification,
         )
